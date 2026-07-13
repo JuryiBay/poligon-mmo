@@ -39,6 +39,7 @@ try {
   for (const [tok, savedInv] of db.loadPlayers()) game.saveByToken(tok, savedInv);
   const structs = db.loadStructures();
   game.restoreStructures(structs);
+  for (const [cid, cinv] of db.loadChestStorages()) game.chestStorage.set(cid, cinv);
   app.log.info({ path: DB_PATH, structures: structs.length }, 'SQLite подключён');
 } catch (err) {
   app.log.error({ err }, 'SQLite недоступен — работаю без сохранений');
@@ -179,6 +180,25 @@ wss.on('connection', (ws) => {
         send(ws, { t: 'inv', inv: res.inv });
         broadcast({ t: 'planted', id: typeof msg.id === 'number' ? msg.id : 0, at: res.at });
         persist(token, res.inv);
+      }
+    } else if (msg.t === 'chestOpen' && joined) {
+      const acc = game.chestAccess(id, msg.id);
+      if (acc) send(ws, { t: 'chestInv', id: acc.chest.id, inv: game.chestStorage.get(acc.chest.id) ?? {} });
+    } else if (msg.t === 'chestPut' && joined) {
+      const res = game.chestPut(id, msg.id, msg.item);
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        send(ws, { t: 'chestInv', id: res.chestId, inv: res.chest });
+        persist(token, res.inv);
+        if (db) db.saveChestStorage(res.chestId, res.chest);
+      }
+    } else if (msg.t === 'chestTake' && joined) {
+      const res = game.chestTake(id, msg.id, msg.item);
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        send(ws, { t: 'chestInv', id: res.chestId, inv: res.chest });
+        persist(token, res.inv);
+        if (db) db.saveChestStorage(res.chestId, res.chest);
       }
     } else if (msg.t === 'use' && joined) {
       const res = game.use(id, msg.id);

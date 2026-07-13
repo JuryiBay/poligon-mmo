@@ -641,6 +641,32 @@ describe('Game', () => {
     expect(r2.inv.wood ?? 0).toBe(0);
   });
 
+  test('сундук: положить/забрать стак, чужой не откроет, лут не падает при смерти', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Хомяк', 0.5, 'ток-х')!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 300, stone: 40 };
+    const chest = g.place('a', 'chest', 10, 10, null, 1000)!;
+    // положил всё дерево
+    const put = g.chestPut('a', chest.s.id, 'wood');
+    expect(put).not.toBeNull();
+    expect(put!.inv.wood ?? 0).toBe(0);
+    expect(put!.chest.wood).toBe(200); // 300 − 100 за сундук
+    // чужой не может
+    const thief = g.addPlayer('t', 'Вор', 0.5, 'ток-в')!;
+    thief.state = { ...thief.state, x: 20, z: 20 };
+    expect(g.chestPut('t', chest.s.id, 'stone')).toBeNull();
+    expect(g.chestTake('t', chest.s.id, 'wood')).toBeNull();
+    // смерть хозяина: рюкзак падает, сундук цел
+    g.applyDamage(p, 500, 5000);
+    expect(g.chestStorage.get(chest.s.id)!.wood).toBe(200);
+    // забрал обратно
+    p.state = { ...p.state, x: 20, z: 20 };
+    const take = g.chestTake('a', chest.s.id, 'wood');
+    expect(take!.inv.wood).toBe(200);
+    expect(take!.chest.wood ?? 0).toBe(0);
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

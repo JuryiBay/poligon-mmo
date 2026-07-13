@@ -32,6 +32,7 @@ export class Db {
     try { this.db.exec('ALTER TABLE structures ADD COLUMN hp REAL'); } catch { /* есть */ }
     try { this.db.exec('ALTER TABLE structures ADD COLUMN open INTEGER DEFAULT 0'); } catch { /* есть */ }
     try { this.db.exec('ALTER TABLE structures ADD COLUMN owner TEXT'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE structures ADD COLUMN storage TEXT'); } catch { /* есть */ }
     this.upsertPlayer = this.db.prepare(`
       INSERT INTO players (token, wood, stone, inv_json, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone,
@@ -65,6 +66,19 @@ export class Db {
 
   updateStructure(id: number, hp: number, open: boolean): void {
     this.db.prepare('UPDATE structures SET hp = ?, open = ? WHERE id = ?').run(hp, open ? 1 : 0, id);
+  }
+
+  saveChestStorage(id: number, inv: Inventory): void {
+    this.db.prepare('UPDATE structures SET storage = ? WHERE id = ?').run(JSON.stringify(inv), id);
+  }
+
+  loadChestStorages(): Map<number, Inventory> {
+    const rows = this.db.prepare("SELECT id, storage FROM structures WHERE kind = 'chest' AND storage IS NOT NULL").all() as Array<{ id: number; storage: string }>;
+    const out = new Map<number, Inventory>();
+    for (const r of rows) {
+      try { out.set(r.id, JSON.parse(r.storage) as Inventory); } catch { /* пусто */ }
+    }
+    return out;
   }
 
   deleteStructure(id: number): void {

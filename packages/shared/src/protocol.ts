@@ -61,6 +61,9 @@ export type ClientMsg =
   | { t: 'drink' }
   | { t: 'loot'; bagId: number }
   | { t: 'use'; id: number }
+  | { t: 'chestPut'; id: number; item: string }
+  | { t: 'chestTake'; id: number; item: string }
+  | { t: 'chestOpen'; id: number }
   | { t: 'smash'; id: number }
   | { t: 'bomb'; id: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
@@ -84,6 +87,7 @@ export type ServerMsg =
   | { t: 'hp'; hp: number }
   | { t: 'vitals'; v: Vitals }
   | { t: 'gear'; items: string[] }
+  | { t: 'chestInv'; id: number; inv: Inventory }
   | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }
   | { t: 'hitmark'; damage: number }
   | { t: 'death'; by: string }

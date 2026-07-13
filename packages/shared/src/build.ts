@@ -10,7 +10,7 @@ export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
 
-export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench' | 'sleepbag';
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench' | 'sleepbag' | 'chest';
 export type EdgeType = 'h' | 'v';
 
 export const BUILD_COST: Record<StructKind, Cost> = {
@@ -23,6 +23,7 @@ export const BUILD_COST: Record<StructKind, Cost> = {
   cupboard: { wood: 300 },
   workbench: { wood: 100, stone: 50 },
   sleepbag: { wood: 40, hide: 2 },
+  chest: { wood: 100 },
 };
 
 /** Прочность построек (рейды: бей — сломается). */
@@ -34,6 +35,7 @@ export function structMaxHp(kind: StructKind): number {
     case 'cupboard': return 300;
     case 'workbench': return 250;
     case 'sleepbag': return 80;
+    case 'chest': return 200;
     case 'campfire': return 100;
   }
 }
@@ -108,6 +110,7 @@ export class BuildState {
   private cupboards = new Map<string, Structure>();
   private workbenches = new Map<string, Structure>();
   private sleepbags = new Map<string, Structure>();
+  private chests = new Map<string, Structure>();
   readonly all = new Map<number, Structure>();
   private cache: BuildColliders | null = null;
 
@@ -122,6 +125,7 @@ export class BuildState {
     else if (s.kind === 'cupboard') this.cupboards.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'workbench') this.workbenches.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'sleepbag') this.sleepbags.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'chest') this.chests.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'door') this.doors.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     else this.walls.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     this.cache = null;
@@ -139,6 +143,7 @@ export class BuildState {
     else if (s.kind === 'cupboard') this.cupboards.delete(fk);
     else if (s.kind === 'workbench') this.workbenches.delete(fk);
     else if (s.kind === 'sleepbag') this.sleepbags.delete(fk);
+    else if (s.kind === 'chest') this.chests.delete(fk);
     else if (s.kind === 'door') this.doors.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     else this.walls.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     this.cache = null;
@@ -323,8 +328,8 @@ export class BuildState {
       return frame.y;
     }
 
-    if (kind === 'cupboard' || kind === 'workbench' || kind === 'sleepbag') {
-      const own = kind === 'cupboard' ? this.cupboards : kind === 'workbench' ? this.workbenches : this.sleepbags;
+    if (kind === 'cupboard' || kind === 'workbench' || kind === 'sleepbag' || kind === 'chest') {
+      const own = kind === 'cupboard' ? this.cupboards : kind === 'workbench' ? this.workbenches : kind === 'sleepbag' ? this.sleepbags : this.chests;
       if (own.get(BuildState.fKey(gx, gz))) return null;
       if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
       const f = this.foundationAt(gx, gz);
@@ -364,6 +369,10 @@ export class BuildState {
       const cx = w.gx * CELL, cz = w.gz * CELL;
       aabbs.push({ minX: cx - 0.55, maxX: cx + 0.55, minZ: cz - 0.35, maxZ: cz + 0.35 });
     }
+    for (const c of this.chests.values()) {
+      const cx = c.gx * CELL, cz = c.gz * CELL;
+      aabbs.push({ minX: cx - 0.5, maxX: cx + 0.5, minZ: cz - 0.35, maxZ: cz + 0.35 });
+    }
     for (const c of this.cupboards.values()) {
       const cx = c.gx * CELL, cz = c.gz * CELL;
       aabbs.push({ minX: cx - 0.45, maxX: cx + 0.45, minZ: cz - 0.45, maxZ: cz + 0.45 });
@@ -371,6 +380,10 @@ export class BuildState {
     for (const w of this.workbenches.values()) {
       const cx = w.gx * CELL, cz = w.gz * CELL;
       aabbs.push({ minX: cx - 0.55, maxX: cx + 0.55, minZ: cz - 0.35, maxZ: cz + 0.35 });
+    }
+    for (const c of this.chests.values()) {
+      const cx = c.gx * CELL, cz = c.gz * CELL;
+      aabbs.push({ minX: cx - 0.5, maxX: cx + 0.5, minZ: cz - 0.35, maxZ: cz + 0.35 });
     }
     // закрытая дверь перекрывает проём
     for (const d of this.doors.values()) {

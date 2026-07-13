@@ -99,6 +99,7 @@ export class Game {
   private animalsSpawned = false;
   private animalRespawns: Array<{ kind: AnimalKind; at: number }> = [];
   private bombs: Array<{ structId: number; at: number; x: number; y: number; z: number }> = [];
+  readonly chestStorage = new Map<number, Inventory>();
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
 
@@ -221,7 +222,7 @@ export class Game {
     if (!p) return null;
     if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling'
       && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard' && kind !== 'workbench'
-      && kind !== 'sleepbag') return null;
+      && kind !== 'sleepbag' && kind !== 'chest') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
@@ -635,6 +636,43 @@ export class Game {
 
   listBags(): LootBag[] {
     return Array.from(this.bags.values()).map(({ expiresAt: _e, ...b }) => b);
+  }
+
+  /** Сундук: положить/взять весь стак (только владелец, рядом). */
+  chestAccess(playerId: string, id: unknown): { chest: Structure } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof id !== 'number') return null;
+    const st = this.build.all.get(id);
+    if (!st || st.kind !== 'chest') return null;
+    if ((st.ownerTag ?? '') !== tokenTag(p.token)) return null;
+    if (Math.hypot(st.gx * 2 - p.state.x, st.gz * 2 - p.state.z) > 3.5) return null;
+    return { chest: st };
+  }
+
+  chestPut(playerId: string, id: unknown, item: unknown): { inv: Inventory; chest: Inventory; chestId: number } | null {
+    const acc = this.chestAccess(playerId, id);
+    if (!acc || typeof item !== 'string') return null;
+    const p = this.players.get(playerId)!;
+    const n = invGet(p.inv, item as keyof Inventory);
+    if (n <= 0) return null;
+    const store = this.chestStorage.get(acc.chest.id) ?? {};
+    p.inv = invAdd(p.inv, item as keyof Inventory, -n);
+    const updated = invAdd(store, item as keyof Inventory, n);
+    this.chestStorage.set(acc.chest.id, updated);
+    return { inv: p.inv, chest: updated, chestId: acc.chest.id };
+  }
+
+  chestTake(playerId: string, id: unknown, item: unknown): { inv: Inventory; chest: Inventory; chestId: number } | null {
+    const acc = this.chestAccess(playerId, id);
+    if (!acc || typeof item !== 'string') return null;
+    const p = this.players.get(playerId)!;
+    const store = this.chestStorage.get(acc.chest.id) ?? {};
+    const n = invGet(store, item as keyof Inventory);
+    if (n <= 0) return null;
+    const updated = invAdd(store, item as keyof Inventory, -n);
+    this.chestStorage.set(acc.chest.id, updated);
+    p.inv = invAdd(p.inv, item as keyof Inventory, n);
+    return { inv: p.inv, chest: updated, chestId: acc.chest.id };
   }
 
   /** Дверь: открыть/закрыть может только владелец. */

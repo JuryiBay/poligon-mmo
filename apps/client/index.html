@@ -175,7 +175,7 @@
     <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">G</b> бомба · <b style="color:var(--paper)">M</b> карта · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
   </div>
   <div id="inv-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:10px;background:linear-gradient(160deg,#1c2620,#141b17);border:1px solid #35443a;box-shadow:0 30px 80px rgba(0,0,0,.6);padding:16px 18px;z-index:22;">
-    <div style="font-size:14px;letter-spacing:.12em;color:var(--rust);">🎒 РЮКЗАК <span style="float:right;color:var(--fog);font-size:11px;">[TAB] закрыть</span></div>
+    <div style="font-size:14px;letter-spacing:.12em;color:var(--rust);">🎒 РЮКЗАК <button id="inv-sort" style="pointer-events:auto;background:#1c2620;border:1px solid #35443a;color:var(--fog);font:inherit;font-size:10px;padding:3px 8px;cursor:pointer;margin-left:10px;">⇅ СОРТ</button> <span style="float:right;color:var(--fog);font-size:11px;">[TAB] закрыть</span></div>
     <div style="display:flex;gap:12px;">
       <div style="display:flex;flex-direction:column;gap:5px;">
         <div style="font-size:10px;letter-spacing:.15em;color:var(--fog);">ЭКИПИРОВКА</div>
@@ -304,6 +304,16 @@
   </div>
 </div>
 
+<div id="chest-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:linear-gradient(160deg,#1c2620,#141b17);border:1px solid #35443a;box-shadow:0 30px 80px rgba(0,0,0,.6);padding:16px 18px;z-index:23;">
+  <div style="font-size:14px;letter-spacing:.12em;color:var(--rust);">📦 СУНДУК <span style="float:right;color:var(--fog);font-size:11px;">[E/Esc] закрыть</span></div>
+  <div style="font-size:10px;color:var(--fog);">клик в сундуке — забрать стак · клик в рюкзаке — положить стак</div>
+  <div style="display:flex;gap:14px;">
+    <div><div style="font-size:10px;letter-spacing:.15em;color:var(--fog);margin-bottom:4px;">В СУНДУКЕ</div>
+      <div id="chest-grid" style="display:grid;grid-template-columns:repeat(4,52px);gap:5px;"></div></div>
+    <div><div style="font-size:10px;letter-spacing:.15em;color:var(--fog);margin-bottom:4px;">ТВОЙ РЮКЗАК</div>
+      <div id="chest-my" style="display:grid;grid-template-columns:repeat(4,52px);gap:5px;"></div></div>
+  </div>
+</div>
 <div id="tooltip" style="position:fixed;display:none;z-index:60;max-width:240px;background:#141b17;border:1px solid var(--rust);color:var(--paper);font-size:11px;line-height:1.5;padding:7px 10px;pointer-events:none;box-shadow:0 8px 30px rgba(0,0,0,.5);"></div>
 <div id="tip-banner" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 54px);left:50%;transform:translateX(-50%);display:none;z-index:55;max-width:min(430px,92vw);background:rgba(11,15,13,.92);border:1px solid var(--rust);border-left:4px solid var(--rust);color:var(--paper);font-size:13px;line-height:1.55;padding:10px 14px;box-shadow:0 10px 40px rgba(0,0,0,.6);"></div>
 <div id="toast"></div>

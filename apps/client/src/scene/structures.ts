@@ -112,6 +112,16 @@ export function buildStructureMesh(
     g.position.set(gx * CELL, y, gz * CELL);
     return g;
   }
+  if (kind === 'chest') {
+    const body = box(1.0, 0.6, 0.7, m1, 0, 0.3, 0, shadows);
+    g.add(body);
+    const lid = box(1.04, 0.14, 0.74, m2, 0, 0.64, 0, shadows);
+    g.add(lid);
+    const lock = box(0.12, 0.16, 0.06, mat ?? new THREE.MeshStandardMaterial({ color: '#8a8f88', flatShading: true, metalness: 0.5 }), 0, 0.5, 0.37, shadows);
+    g.add(lock);
+    g.position.set(gx * CELL, y, gz * CELL);
+    return g;
+  }
   if (kind === 'sleepbag') {
     const cloth = mat ?? new THREE.MeshStandardMaterial({ color: '#7a3b35', flatShading: true, roughness: 1 });
     const pad = box(0.8, 0.12, 1.7, cloth, 0, 0.06, 0, shadows);

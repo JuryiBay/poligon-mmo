@@ -250,6 +250,7 @@ function updateResHud(): void {
   (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', edibleN <= 0);
   const invPanel = document.getElementById('inv-panel') as HTMLElement;
   if (invPanel.style.display === 'flex') refreshInvPanel();
+  if (openChestId !== null) renderChestPanel();
   const benchOk = selfState ? buildState.benchNear(selfState.x, selfState.z) : false;
   const have = document.getElementById('craft-have');
   if (have) have.textContent = `у тебя: 🪵${invGet(inv, 'wood')} 🪨${invGet(inv, 'stone')} 🐾${invGet(inv, 'hide')}`;
@@ -644,6 +645,14 @@ const net = new Net({
     if (v.thirst < 50) tipOnce('thirst', '💧 <b>Жажда!</b> Подойди к воде у берега и жми <b>E</b>.');
     if (v.cold > 40) tipOnce('cold', '❄ <b>Замерзаешь!</b> Грейся у костра, уходи из снегов или надень одежду из шкур.');
   },
+  onChestInv(id, cInv) {
+    openChestId = id;
+    chestInv = cInv;
+    const panel = document.getElementById('chest-panel') as HTMLElement;
+    panel.style.display = 'flex';
+    releaseCursor();
+    renderChestPanel();
+  },
   onGear(items) {
     gear = items;
     refreshInvPanel();
@@ -750,12 +759,16 @@ window.addEventListener('keydown', (e) => {
     if (panel.classList.contains('open')) releaseCursor();
   }
   if (e.code === 'KeyE' && joined) {
+    if (openChestId !== null) { closeChestPanel(); return; }
     const bagId = nearestBag();
+    const chestId = nearestChest();
     const doorId = nearestDoor();
     if (bagId !== null) { net.sendLoot(bagId); sfx.loot(); }
+    else if (chestId !== null) { net.sendChestOpen(chestId); }
     else if (doorId !== null) { net.sendUse(doorId); sfx.hitWood(); }
     else if (nearWater()) { net.sendDrink(); sfx.loot(); }
   }
+  if (e.code === 'Escape') closeChestPanel();
   if (e.code === 'KeyM' && joined) toggleMap();
   if (e.code === 'KeyG' && joined && invGet(inv, 'bomb') > 0) {
     const target = pickStruct();
@@ -780,6 +793,62 @@ window.addEventListener('keydown', (e) => {
     if (toolMap[e.code]) selectTool(toolMap[e.code]);
   }
 });
+
+// сундук: панель обмена
+let openChestId: number | null = null;
+let chestInv: Inventory = {};
+
+function renderChestPanel(): void {
+  const cg = document.getElementById('chest-grid') as HTMLElement;
+  const mg = document.getElementById('chest-my') as HTMLElement;
+  cg.innerHTML = '';
+  mg.innerHTML = '';
+  const mkCell = (id: string | null, n: number, from: 'chest' | 'me') => {
+    const cell = document.createElement('div');
+    if (!id) { cell.className = 'islot empty'; return cell; }
+    cell.className = 'islot';
+    cell.textContent = ICONS[id] ?? '❔';
+    cell.dataset.tip = ITEM_NAMES[id] ?? id;
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = `×${n}`;
+    cell.appendChild(cnt);
+    cell.addEventListener('click', () => {
+      if (openChestId === null) return;
+      if (from === 'chest') net.sendChestTake(openChestId, id);
+      else net.sendChestPut(openChestId, id);
+      sfx.loot();
+    });
+    return cell;
+  };
+  const chestEntries = Object.entries(chestInv).filter(([, n]) => (n ?? 0) > 0);
+  for (let i = 0; i < 12; i++) {
+    const e = chestEntries[i];
+    cg.appendChild(mkCell(e ? e[0] : null, e ? (e[1] ?? 0) : 0, 'chest'));
+  }
+  const myEntries = orderedEntries();
+  for (let i = 0; i < 12; i++) {
+    const e = myEntries[i];
+    mg.appendChild(mkCell(e ? e[0] : null, e ? e[1] : 0, 'me'));
+  }
+}
+
+function closeChestPanel(): void {
+  openChestId = null;
+  (document.getElementById('chest-panel') as HTMLElement).style.display = 'none';
+}
+
+/** Свой сундук рядом (для E). */
+function nearestChest(): number | null {
+  if (!selfState) return null;
+  let best: number | null = null, bd = 3.2;
+  for (const st of buildState.all.values()) {
+    if (st.kind !== 'chest' || st.ownerTag !== myTag) continue;
+    const d = Math.hypot(st.gx * CELL - selfState.x, st.gz * CELL - selfState.z);
+    if (d < bd) { bd = d; best = st.id; }
+  }
+  return best;
+}
 
 // карта острова (M)
 let mapOpen = false;
@@ -1016,6 +1085,25 @@ const ITEM_NAMES: Record<string, string> = {
   hide: '🐾 Шкура', hat: '🧢 Ушанка', jacket: '🧥 Ватник', pants: '👖 Штаны', boots: '🥾 Сапоги',
 };
 
+const CATEGORY_ORDER = [
+  'wood', 'stone', 'hide',
+  'cookedmeat', 'meat', 'berries',
+  'spear', 'bow', 'arrow', 'revolver', 'bullet', 'bomb',
+  'hat', 'jacket', 'pants', 'boots',
+];
+let invOrder: string[] = JSON.parse(localStorage.getItem('p7.invorder') ?? '[]');
+
+function orderedEntries(): Array<[string, number]> {
+  const entries = Object.entries(inv).filter(([, n]) => (n ?? 0) > 0) as Array<[string, number]>;
+  const rank = (id: string) => {
+    const custom = invOrder.indexOf(id);
+    if (custom >= 0) return custom;
+    const cat = CATEGORY_ORDER.indexOf(id);
+    return 100 + (cat >= 0 ? cat : 50);
+  };
+  return entries.sort((a, b) => rank(a[0]) - rank(b[0]));
+}
+
 const FOOD_ITEMS = new Set(['cookedmeat', 'berries', 'meat']);
 const CLOTHES = new Set(['hat', 'jacket', 'pants', 'boots']);
 const TOOL_ITEMS = new Set(['spear', 'bow', 'revolver']);
@@ -1023,7 +1111,7 @@ const TOOL_ITEMS = new Set(['spear', 'bow', 'revolver']);
 function refreshInvPanel(): void {
   const grid = document.getElementById('inv-grid') as HTMLElement;
   grid.innerHTML = '';
-  const entries = Object.entries(inv).filter(([, n]) => (n ?? 0) > 0);
+  const entries = orderedEntries();
   const CELLS = 20;
   for (let i = 0; i < CELLS; i++) {
     const cell = document.createElement('div');
@@ -1034,6 +1122,25 @@ function refreshInvPanel(): void {
       const [id, n] = entry;
       cell.className = 'islot' + (gear.includes(id) ? ' on' : '');
       cell.dataset.tip = `${ITEM_NAMES[id] ?? id}. ${ITEM_DESC[id] ?? ''}`;
+      cell.draggable = true;
+      cell.addEventListener('dragstart', (ev) => {
+        (ev as DragEvent).dataTransfer?.setData('text/plain', id);
+      });
+      cell.addEventListener('dragover', (ev) => ev.preventDefault());
+      cell.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        const from = (ev as DragEvent).dataTransfer?.getData('text/plain');
+        if (!from || from === id) return;
+        // переставляем: from встаёт на место id
+        const order = orderedEntries().map(([k]) => k);
+        const fi = order.indexOf(from), ti = order.indexOf(id);
+        if (fi < 0 || ti < 0) return;
+        order.splice(fi, 1);
+        order.splice(ti, 0, from);
+        invOrder = order;
+        localStorage.setItem('p7.invorder', JSON.stringify(invOrder));
+        refreshInvPanel();
+      });
       cell.textContent = ICONS[id] ?? '❔';
       const cnt = document.createElement('span');
       cnt.className = 'cnt';
@@ -1075,6 +1182,13 @@ document.querySelectorAll('#inv-panel .gslot').forEach((el) => {
     const item = GEAR_ITEMS[slot];
     if (gear.includes(item)) { net.sendEquip(item); sfx.hitWood(); }
   });
+});
+
+document.getElementById('inv-sort')?.addEventListener('click', () => {
+  invOrder = [];
+  localStorage.removeItem('p7.invorder');
+  refreshInvPanel();
+  sfx.tick();
 });
 
 function toggleInvPanel(): void {
@@ -1366,7 +1480,11 @@ function frame(): void {
     hintEl.style.borderColor = '#35443a';
     const bagNear = nearestBag();
     const target = pickTarget();
-    if (bagNear !== null) {
+    const chestNear = nearestChest();
+    if (chestNear !== null && bagNear === null) {
+      hintEl.textContent = 'Сундук — жми E';
+      hintEl.style.display = 'block';
+    } else if (bagNear !== null) {
       hintEl.textContent = controller.isTouch ? 'Мешок с лутом — жми АТАКА' : 'Мешок с лутом — жми E';
       hintEl.style.display = 'block';
     } else if (target !== null) {
