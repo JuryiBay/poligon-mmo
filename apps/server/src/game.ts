@@ -465,7 +465,8 @@ export class Game {
       Math.hypot(f.x - p.state.x, f.z - p.state.z) <= COOK_RADIUS);
     if (!nearFire) return null;
     p.lastConsumeAt = now;
-    p.inv = invAdd(invAdd(p.inv, 'meat', -1), 'cookedmeat', 1);
+    const n = invGet(p.inv, 'meat');
+    p.inv = invAdd(invAdd(p.inv, 'meat', -n), 'cookedmeat', n);
     return { inv: p.inv };
   }
 

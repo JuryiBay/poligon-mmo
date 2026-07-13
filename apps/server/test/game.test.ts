@@ -511,13 +511,13 @@ describe('Game', () => {
     g.place('a', 'campfire', 10, 10, null, 2000);
     const r = g.cook('a', 5000);
     expect(r).not.toBeNull();
-    expect(r!.inv.meat).toBe(1);
-    expect(r!.inv.cookedmeat).toBe(1);
+    expect(r!.inv.meat ?? 0).toBe(0);   // жарится вся пачка разом
+    expect(r!.inv.cookedmeat).toBe(2);
     // приоритет еды: жареное (+50)
     p.vitals = { ...p.vitals, hunger: 40 };
     const ate = g.eat('a', 10_000)!;
     expect(ate.vitals.hunger).toBe(90);
-    expect(ate.inv.cookedmeat ?? 0).toBe(0);
+    expect(ate.inv.cookedmeat ?? 0).toBe(1); // из двух зажаренных съел один
   });
 
   test('decay: без Опорного пункта гниёт до разрушения, под защитой — нет', () => {

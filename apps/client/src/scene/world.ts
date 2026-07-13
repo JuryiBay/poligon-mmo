@@ -1,7 +1,7 @@
 // Визуальный мир: большой остров, лес через InstancedMesh (сотни деревьев —
 // единицы draw-call'ов), день/ночь от серверного времени.
 import * as THREE from 'three';
-import { terrainH, generatePlacements, nightK, SNOW_Z, type Placement, type PlacementKind } from '@p7/shared';
+import { terrainH, generatePlacements, nightK, SNOW_Z, MONUMENTS, type Placement, type PlacementKind } from '@p7/shared';
 
 export { nightK } from '@p7/shared';
 
@@ -41,6 +41,7 @@ export class World {
   private sparks!: THREE.Points;
   private sparkSeeds!: Float32Array;
   private smoke: THREE.Mesh[] = [];
+  private monBeacons: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight;
   private sunAnchor = new THREE.Object3D();
   private hemi: THREE.HemisphereLight;
@@ -84,6 +85,7 @@ export class World {
     this.buildMountains();
     this.buildStars();
     this.buildLandmarks(shadows);
+    this.buildMonuments(shadows);
   }
 
   private buildTerrain(shadows: boolean): void {
@@ -459,6 +461,82 @@ export class World {
     this.scene.add(tower);
   }
 
+  /** Монументы: градирня Реактора, мачты Антенн, контейнеры Депо. */
+  private buildMonuments(shadows: boolean): void {
+    const concrete = new THREE.MeshStandardMaterial({ color: '#8b9088', flatShading: true, roughness: 1 });
+    const concreteDark = new THREE.MeshStandardMaterial({ color: '#6a6f68', flatShading: true });
+    const rust = new THREE.MeshStandardMaterial({ color: '#a34a24', flatShading: true, roughness: 0.9 });
+    const rust2 = new THREE.MeshStandardMaterial({ color: '#7d3a1e', flatShading: true });
+    const steel = new THREE.MeshStandardMaterial({ color: '#5a5f58', flatShading: true, metalness: 0.4 });
+
+    // РЕАКТОР: градирня + обломки + зелёное свечение
+    const rm = MONUMENTS[0];
+    const ry = terrainH(rm.x, rm.z);
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 7, 20, 12, 1, true), concrete);
+    tower.position.set(rm.x, ry + 10, rm.z);
+    tower.castShadow = shadows;
+    (tower.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+    this.scene.add(tower);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(4.7, 0.35, 6, 12), concreteDark);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(rm.x, ry + 20, rm.z);
+    this.scene.add(rim);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.7;
+      const rubble = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.1 + (i % 3) * 0.6, 1.1), concreteDark);
+      rubble.position.set(rm.x + Math.cos(a) * (10 + i), ry + 0.5, rm.z + Math.sin(a) * (9 + (i % 4)));
+      rubble.rotation.y = a * 2;
+      rubble.castShadow = shadows;
+      this.scene.add(rubble);
+    }
+    const glow = new THREE.PointLight('#7aff6a', 25, 34, 2);
+    glow.position.set(rm.x, ry + 2.5, rm.z);
+    this.scene.add(glow);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(3.2, 8),
+      new THREE.MeshBasicMaterial({ color: '#4fdc46', transparent: true, opacity: 0.5 }));
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(rm.x + 8.5, ry + 0.06, rm.z + 4);
+    this.scene.add(pool);
+
+    // АНТЕННЫ: две высокие мачты с перекладинами и красными маяками
+    const am = MONUMENTS[1];
+    for (const [mx, mz] of [[am.x - 4.5, am.z - 4.5], [am.x + 3.5, am.z + 3.5]] as Array<[number, number]>) {
+      const my = terrainH(mx, mz);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.4, 24, 6), steel);
+      mast.position.set(mx, my + 12, mz);
+      mast.castShadow = shadows;
+      this.scene.add(mast);
+      [6, 12, 18].forEach((h, i) => {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(3.2 - i * 0.8, 0.14, 0.14), steel);
+        bar.position.set(mx, my + h, mz);
+        bar.rotation.y = i * 0.7;
+        this.scene.add(bar);
+      });
+      const beac = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6),
+        new THREE.MeshBasicMaterial({ color: '#ff2a1e' }));
+      beac.position.set(mx, my + 24.3, mz);
+      beac.name = 'monBeacon';
+      this.scene.add(beac);
+      this.monBeacons.push(beac);
+    }
+
+    // ДЕПО: ржавые контейнеры, часть друг на друге
+    const dm = MONUMENTS[2];
+    const dy = terrainH(dm.x, dm.z);
+    const boxes: Array<[number, number, number, number, THREE.Material]> = [
+      [dm.x - 4, dm.z - 6, 0, 0.15, rust], [dm.x + 1.5, dm.z - 6.5, 0, -0.1, rust2],
+      [dm.x - 1, dm.z - 6.2, 2.6, 0.05, rust2], [dm.x - 2, dm.z + 4, 0, 1.65, rust],
+      [dm.x + 4, dm.z + 3.5, 0, 1.5, rust2],
+    ];
+    for (const [bx, bz, by, rot, m] of boxes) {
+      const c = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.5, 2.3), m);
+      c.position.set(bx, dy + 1.25 + by, bz);
+      c.rotation.y = rot;
+      c.castShadow = shadows;
+      this.scene.add(c);
+    }
+  }
+
   update(t: number, dt: number, serverNow: number, px = 0, pz = 0): void {
     this.stepAnims(dt);
     this.flushDirty();
@@ -505,5 +583,8 @@ export class World {
     this.flameOuter.scale.set(flick, 1 + Math.sin(t * 9) * 0.18, flick);
     this.flameInner.scale.setScalar(1 + Math.sin(t * 14 + 2) * 0.2);
     this.beacon.material.color.setHex(Math.sin(t * 2.5) > 0 ? 0xff2a1e : 0x3a0e0a);
+    for (const b of this.monBeacons) {
+      (b.material as THREE.MeshBasicMaterial).color.setHex(Math.sin(t * 2.1 + b.position.x) > 0 ? 0xff2a1e : 0x3a0e0a);
+    }
   }
 }

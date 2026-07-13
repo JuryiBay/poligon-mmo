@@ -5,7 +5,7 @@ import {
   BuildState, BUILD_COST, CELL, groundAt, terrainH,
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
   invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS, REVOLVER_COOLDOWN_MS, FIRE_WARM_RADIUS,
-  tokenTag, structureCenter, WORLD_RADIUS,
+  tokenTag, structureCenter, WORLD_RADIUS, MONUMENTS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
@@ -827,6 +827,18 @@ function drawMap(): void {
     ctx.fill();
     ctx.restore();
   }
+  // монументы: ромбы с подписями
+  ctx.font = '11px monospace';
+  for (const m of MONUMENTS) {
+    const mx = toS(m.x), mz = toS(m.z);
+    ctx.fillStyle = m.rad ? '#d8c93a' : '#e0622d';
+    ctx.beginPath();
+    ctx.moveTo(mx, mz - 6); ctx.lineTo(mx + 6, mz); ctx.lineTo(mx, mz + 6); ctx.lineTo(mx - 6, mz);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#e8e4d8';
+    ctx.fillText((m.rad ? '☢ ' : '') + m.label, mx + 9, mz + 4);
+  }
   ctx.fillStyle = '#9db3a4';
   ctx.font = '14px monospace';
   ctx.fillText('С', cv.width / 2 - 4, 16);
@@ -1089,6 +1101,7 @@ document.getElementById('btn-drink')!.addEventListener('click', () => {
 document.getElementById('btn-cook')!.addEventListener('click', () => {
   net.sendCook();
   sfx.hitWood();
+  floatText('🍳 всё мясо зажарено');
 });
 document.getElementById('btn-craft')!.addEventListener('click', () => {
   const panel = document.getElementById('craft-panel')!;
@@ -1296,6 +1309,12 @@ function frame(): void {
     spearMesh.position.z = -0.5 - sw * 0.35; // копьё колет вперёд
     bowMesh.position.y = -0.18 + bob * 0.3;
     bowMesh.rotation.z = sw * 0.12;
+
+    // радиация: индикатор в зоне
+    const inRad = MONUMENTS.some((m) => m.rad && Math.hypot(m.x - selfState.x, m.z - selfState.z) < m.r);
+    const radEl = document.getElementById('rad-warn') as HTMLElement;
+    radEl.style.display = inRad ? 'block' : 'none';
+    if (inRad) tipOnce('rad', '☢ <b>РАДИАЦИЯ!</b> Реактор жжёт здоровье. Одежда снижает урон. Хватай лут и уходи!');
 
     // подсказки-кнопки по месту
     (document.getElementById('btn-drink') as HTMLElement).style.display =
