@@ -10,7 +10,7 @@ export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
 
-export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard';
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench';
 export type EdgeType = 'h' | 'v';
 
 export const BUILD_COST: Record<StructKind, Cost> = {
@@ -21,6 +21,7 @@ export const BUILD_COST: Record<StructKind, Cost> = {
   campfire: { wood: 100, stone: 20 },
   door: { wood: 30 },
   cupboard: { wood: 300 },
+  workbench: { wood: 100, stone: 50 },
 };
 
 /** Прочность построек (рейды: бей — сломается). */
@@ -30,11 +31,13 @@ export function structMaxHp(kind: StructKind): number {
     case 'wall': case 'doorway': case 'ceiling': return 250;
     case 'door': return 200;
     case 'cupboard': return 300;
+    case 'workbench': return 250;
     case 'campfire': return 100;
   }
 }
 
 export const CUPBOARD_RADIUS = 16;   // зона «чужим не строить», м
+export const BENCH_RADIUS = 4;       // радиус работы верстака, м
 
 export interface Structure {
   id: number;
@@ -99,6 +102,7 @@ export class BuildState {
   private campfires = new Map<string, Structure>();
   private doors = new Map<string, Structure>();
   private cupboards = new Map<string, Structure>();
+  private workbenches = new Map<string, Structure>();
   readonly all = new Map<number, Structure>();
   private cache: BuildColliders | null = null;
 
@@ -111,6 +115,7 @@ export class BuildState {
     else if (s.kind === 'ceiling') this.ceilings.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'campfire') this.campfires.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'cupboard') this.cupboards.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'workbench') this.workbenches.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'door') this.doors.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     else this.walls.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     this.cache = null;
@@ -126,6 +131,7 @@ export class BuildState {
     else if (s.kind === 'ceiling') this.ceilings.delete(fk);
     else if (s.kind === 'campfire') this.campfires.delete(fk);
     else if (s.kind === 'cupboard') this.cupboards.delete(fk);
+    else if (s.kind === 'workbench') this.workbenches.delete(fk);
     else if (s.kind === 'door') this.doors.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     else this.walls.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     this.cache = null;
@@ -141,6 +147,14 @@ export class BuildState {
 
   doorAt(et: EdgeType, ex: number, ez: number): Structure | undefined {
     return this.doors.get(BuildState.wKey(et, ex, ez));
+  }
+
+  /** Верстак рядом? (гейт крафта высокого тира) */
+  benchNear(x: number, z: number): boolean {
+    for (const w of this.workbenches.values()) {
+      if (Math.hypot(w.gx * CELL - x, w.gz * CELL - z) <= BENCH_RADIUS) return true;
+    }
+    return false;
   }
 
   /** Чей «Опорный пункт» держит точку: тег владельца ближайшего в радиусе или null. */
@@ -244,8 +258,9 @@ export class BuildState {
       return frame.y;
     }
 
-    if (kind === 'cupboard') {
-      if (this.cupboards.get(BuildState.fKey(gx, gz))) return null;
+    if (kind === 'cupboard' || kind === 'workbench') {
+      const own = kind === 'cupboard' ? this.cupboards : this.workbenches;
+      if (own.get(BuildState.fKey(gx, gz))) return null;
       if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
       const f = this.foundationAt(gx, gz);
       if (f) return f.y; // лучше всего — внутри дома на полу
@@ -280,9 +295,17 @@ export class BuildState {
       const cx = f.gx * CELL, cz = f.gz * CELL;
       aabbs.push({ minX: cx - 0.5, maxX: cx + 0.5, minZ: cz - 0.5, maxZ: cz + 0.5 });
     }
+    for (const w of this.workbenches.values()) {
+      const cx = w.gx * CELL, cz = w.gz * CELL;
+      aabbs.push({ minX: cx - 0.55, maxX: cx + 0.55, minZ: cz - 0.35, maxZ: cz + 0.35 });
+    }
     for (const c of this.cupboards.values()) {
       const cx = c.gx * CELL, cz = c.gz * CELL;
       aabbs.push({ minX: cx - 0.45, maxX: cx + 0.45, minZ: cz - 0.45, maxZ: cz + 0.45 });
+    }
+    for (const w of this.workbenches.values()) {
+      const cx = w.gx * CELL, cz = w.gz * CELL;
+      aabbs.push({ minX: cx - 0.55, maxX: cx + 0.55, minZ: cz - 0.35, maxZ: cz + 0.35 });
     }
     // закрытая дверь перекрывает проём
     for (const d of this.doors.values()) {

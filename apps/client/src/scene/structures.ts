@@ -101,6 +101,17 @@ export function buildStructureMesh(
     g.position.set(gx * CELL, y, gz * CELL);
     return g;
   }
+  if (kind === 'workbench') {
+    const steel = mat ?? new THREE.MeshStandardMaterial({ color: '#8a8f88', flatShading: true, metalness: 0.4 });
+    g.add(box(1.1, 0.1, 0.7, m2, 0, 0.85, 0, shadows));   // столешница
+    g.add(box(0.1, 0.85, 0.1, m1, -0.45, 0.42, -0.25, shadows));
+    g.add(box(0.1, 0.85, 0.1, m1, 0.45, 0.42, -0.25, shadows));
+    g.add(box(0.1, 0.85, 0.1, m1, -0.45, 0.42, 0.25, shadows));
+    g.add(box(0.1, 0.85, 0.1, m1, 0.45, 0.42, 0.25, shadows));
+    g.add(box(0.25, 0.18, 0.2, steel, 0.3, 0.99, 0, shadows)); // тиски
+    g.position.set(gx * CELL, y, gz * CELL);
+    return g;
+  }
   if (kind === 'campfire') {
     const fire = makeCampfire(mat, mat === null);
     fire.position.set(gx * CELL, y, gz * CELL);

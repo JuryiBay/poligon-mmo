@@ -148,6 +148,7 @@
     <button class="hslot" data-tool="bow" style="pointer-events:auto;">3 🏹<i id="arrow-n">0</i></button>
     <button id="btn-eat" style="pointer-events:auto;" class="hslot">🫐<i id="berry-n">0</i></button>
     <button id="btn-drink" style="pointer-events:auto;display:none;" class="hslot">💧 ПИТЬ</button>
+    <button id="btn-bomb" style="pointer-events:auto;" class="hslot none">💣<i>0</i></button>
   </div>
   <style>
     .hslot {
@@ -167,7 +168,7 @@
   </div>
   <div id="hint" style="position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:13px;color:var(--paper);background:rgba(11,15,13,.6);padding:4px 10px;border:1px solid #35443a;display:none;"></div>
   <div id="hotkeys" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 118px);font-size:11px;color:var(--fog);background:rgba(11,15,13,.45);padding:4px 8px;line-height:1.7;">
-    <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
+    <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">G</b> бомба · <b style="color:var(--paper)">M</b> карта · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
   </div>
   <div id="inv-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:6px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(300px,86vw);z-index:22;">
     <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🎒 ИНВЕНТАРЬ <span style="float:right;color:var(--fog);font-size:11px;">[TAB]</span></div>
@@ -188,6 +189,7 @@
     <button class="piece" data-kind="campfire">🔥 Костёр<br><span>100 🪵 20 🪨</span></button>
     <button class="piece" data-kind="door">🚪 Дверь<br><span>30 🪵</span></button>
     <button class="piece" data-kind="cupboard">🛡 Опорный<br><span>300 🪵</span></button>
+    <button class="piece" data-kind="workbench">⚙ Верстак<br><span>100 🪵 50 🪨</span></button>
   </div>
   <canvas id="map-canvas" width="640" height="640" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;max-width:min(88vw,88vh);max-height:min(88vw,88vh);border:2px solid #35443a;background:#0d181d;z-index:24;"></canvas>
   <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺 КАРТА [M]</button>
@@ -195,8 +197,10 @@
   <div id="craft-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);">
     <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🔨 КРАФТ</div>
     <button class="craft-item" data-recipe="spear" style="pointer-events:auto;">🔱 Копьё — <span>80 🪵 10 🪨</span> · урон 40</button>
-    <button class="craft-item" data-recipe="bow" style="pointer-events:auto;">🏹 Лук — <span>200 🪵</span> · стреляет</button>
-    <button class="craft-item" data-recipe="arrow" style="pointer-events:auto;">➶ Стрелы ×5 — <span>25 🪵 10 🪨</span></button>
+    <button class="craft-item" data-recipe="bow" style="pointer-events:auto;">🏹 Лук — <span>200 🪵</span> · ⚙</button>
+    <button class="craft-item" data-recipe="arrow" style="pointer-events:auto;">➶ Стрелы ×5 — <span>25 🪵 10 🪨</span> · ⚙</button>
+    <button class="craft-item" data-recipe="bomb" style="pointer-events:auto;">💣 Сатчель-бомба — <span>200 🪵 150 🪨</span> · ⚙</button>
+    <div id="bench-note" style="font-size:11px;color:#c9503e;">⚙ — крафт у верстака (постройка, 100 🪵 50 🪨)</div>
     <button id="craft-close" style="pointer-events:auto;background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:8px;cursor:pointer;">ЗАКРЫТЬ</button>
   </div>
   <style>

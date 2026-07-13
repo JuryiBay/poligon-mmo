@@ -11,6 +11,7 @@ import {
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
+import { Animals } from './scene/animals.js';
 import { Controller } from './input.js';
 import { Net } from './net.js';
 import { initAudio, sfx } from './sound.js';
@@ -34,6 +35,7 @@ if (shadows) {
 
 const world = new World(shadows);
 const remotes = new RemotePlayers(world.scene, shadows);
+const animalsView = new Animals(world.scene);
 const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 1800);
 camera.rotation.order = 'YXZ';
 world.scene.add(camera);
@@ -172,15 +174,19 @@ function nearestBag(): number | null {
   return best;
 }
 
-/** Чужой игрок в радиусе и конусе удара (клиентская наводка; сервер перепроверит). */
+/** Чужой игрок или животное в радиусе и конусе удара (сервер перепроверит). */
 function enemyInReach(): boolean {
   if (!selfState) return false;
   const reach = TOOLS[activeTool].range;
   const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
-  for (const r of remotes.positions()) {
+  const candidates = [
+    ...remotes.positions(),
+    ...animalsView.positions().map((a) => ({ x: a.x, z: a.z })),
+  ];
+  for (const r of candidates) {
     const dx = r.x - selfState.x, dz = r.z - selfState.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > reach || dist < 0.01) continue;
+    if (dist > reach + 0.4 || dist < 0.01) continue;
     if ((dx / dist) * fx + (dz / dist) * fz >= MELEE_ARC_DOT) return true;
   }
   return false;
@@ -213,14 +219,24 @@ function updateResHud(): void {
     const tool = (el as HTMLElement).dataset.tool as ToolId;
     el.classList.toggle('none', tool !== 'axe' && invGet(inv, tool) <= 0);
   });
-  (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', invGet(inv, 'berries') <= 0);
+  (document.getElementById('berry-n') as HTMLElement).textContent = String(invGet(inv, 'berries') + invGet(inv, 'meat'));
+  (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', invGet(inv, 'berries') + invGet(inv, 'meat') <= 0);
   const invPanel = document.getElementById('inv-panel') as HTMLElement;
   if (invPanel.style.display === 'flex') refreshInvPanel();
+  const benchOk = selfState ? buildState.benchNear(selfState.x, selfState.z) : false;
   document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
     const r = (el as HTMLElement).dataset.recipe ?? '';
     const recipe = RECIPES[r];
-    el.classList.toggle('can', !!recipe && hasCost(inv, recipe.cost));
+    const ok = !!recipe && hasCost(inv, recipe.cost) && (!recipe.bench || benchOk);
+    el.classList.toggle('can', ok);
   });
+  const benchNote = document.getElementById('bench-note');
+  if (benchNote) benchNote.style.display = benchOk ? 'none' : 'block';
+  const bombBtn = document.getElementById('btn-bomb');
+  if (bombBtn) {
+    (bombBtn.querySelector('i') as HTMLElement).textContent = String(invGet(inv, 'bomb'));
+    bombBtn.classList.toggle('none', invGet(inv, 'bomb') <= 0);
+  }
   // если активное оружие потеряно (смерть) — в руки топор
   if (activeTool !== 'axe' && invGet(inv, activeTool) <= 0) selectTool('axe');
 }
@@ -400,7 +416,8 @@ const net = new Net({
   },
   onJoined(p: NetPlayer) { remotes.add(p); },
   onLeft(id: string) { remotes.remove(id); },
-  onSnap(time, last, players) {
+  onSnap(time, last, players, animalList) {
+    animalsView.sync(animalList);
     remotes.onSnap(time, players, selfId);
     const me = players.find((p) => p.id === selfId);
     if (!me || !selfState) return;
@@ -471,6 +488,34 @@ const net = new Net({
   onVitals(v) {
     vitals = v;
     updateVitalsHud();
+  },
+  onBoom(x, y, z) {
+    sfx.boom();
+    const flash = new THREE.PointLight('#ffcc88', 300, 40, 2);
+    flash.position.set(x, y + 1, z);
+    world.scene.add(flash);
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.6, 8, 8),
+      new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95 }));
+    ball.position.set(x, y + 0.5, z);
+    world.scene.add(ball);
+    let bt = 0;
+    const grow = setInterval(() => {
+      bt += 0.05;
+      ball.scale.setScalar(1 + bt * 9);
+      (ball.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 - bt * 1.9);
+      flash.intensity = Math.max(0, 300 * (1 - bt * 2));
+      if (bt > 0.6) {
+        clearInterval(grow);
+        world.scene.remove(ball);
+        world.scene.remove(flash);
+      }
+    }, 50);
+    if (selfState && Math.hypot(x - selfState.x, z - selfState.z) < 25) kick = -0.12;
+  },
+  onPlanted(_id, _at) {
+    sfx.tick();
+    addChatLine('💣', 'заложена бомба! 5 секунд…', true);
   },
   onShot(fx, fy, fz, tx, ty, tz) {
     addTracer(fx, fy, fz, tx, ty, tz);
@@ -546,14 +591,18 @@ window.addEventListener('keydown', (e) => {
     else if (nearWater()) { net.sendDrink(); sfx.loot(); }
   }
   if (e.code === 'KeyM' && joined) toggleMap();
-  if (e.code === 'KeyF' && joined && invGet(inv, 'berries') > 0) {
+  if (e.code === 'KeyG' && joined && invGet(inv, 'bomb') > 0) {
+    const target = pickStruct();
+    if (target !== null) { net.sendBomb(target); sfx.tick(); }
+  }
+  if (e.code === 'KeyF' && joined && invGet(inv, 'berries') + invGet(inv, 'meat') > 0) {
     net.sendEat();
     sfx.loot();
   }
   if (buildMode) {
     const map: Record<string, StructKind> = {
       Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling', Digit5: 'campfire',
-      Digit6: 'door', Digit7: 'cupboard',
+      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench',
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {
@@ -626,6 +675,12 @@ function toggleMap(): void {
   }
 }
 document.getElementById('btn-map')!.addEventListener('click', toggleMap);
+document.getElementById('btn-bomb')!.addEventListener('click', () => {
+  if (invGet(inv, 'bomb') > 0) {
+    const target = pickStruct();
+    if (target !== null) { net.sendBomb(target); sfx.tick(); }
+  }
+});
 
 // панели: при открытии отпускаем захват мыши, чтобы можно было кликать
 function releaseCursor(): void {
@@ -633,8 +688,8 @@ function releaseCursor(): void {
 }
 
 const ITEM_NAMES: Record<string, string> = {
-  wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды',
-  spear: '🔱 Копьё', bow: '🏹 Лук', arrow: '➶ Стрелы',
+  wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды', meat: '🍖 Мясо',
+  spear: '🔱 Копьё', bow: '🏹 Лук', arrow: '➶ Стрелы', bomb: '💣 Сатчель',
 };
 
 function refreshInvPanel(): void {
@@ -675,7 +730,7 @@ document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
   el.addEventListener('click', () => selectTool((el as HTMLElement).dataset.tool as ToolId));
 });
 document.getElementById('btn-eat')!.addEventListener('click', () => {
-  if (invGet(inv, 'berries') > 0) { net.sendEat(); sfx.loot(); }
+  if (invGet(inv, 'berries') + invGet(inv, 'meat') > 0) { net.sendEat(); sfx.loot(); }
 });
 document.getElementById('btn-drink')!.addEventListener('click', () => {
   net.sendDrink();
@@ -888,6 +943,7 @@ function frame(): void {
   }
   structMeshes.update(t);
 
+  animalsView.update(dt);
   remotes.update(serverNow - INTERP_DELAY_MS, dt);
   world.update(t, dt, serverNow, selfState?.x ?? 0, selfState?.z ?? 0);
   renderer.render(world.scene, camera);
@@ -938,6 +994,7 @@ declare global {
       ghost(): { kind: string; gx: number; gz: number; et: string | null; ok: boolean } | null;
       hp(): number;
       bags(): Array<{ id: number; x: number; z: number }>;
+      animals(): Array<{ id: number; x: number; z: number }>;
       vitals(): { hunger: number; thirst: number; cold: number };
       tool(t?: string): string;
       craft(r: string): void;
@@ -974,6 +1031,7 @@ window.__dbg = {
   ghost: () => ghostTarget,
   hp: () => hp,
   bags: () => Array.from(bagData.values()),
+  animals: () => animalsView.positions(),
   vitals: () => vitals,
   tool: (t?: string) => {
     if (t) selectTool(t as ToolId);

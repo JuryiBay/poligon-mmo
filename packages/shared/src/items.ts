@@ -1,5 +1,5 @@
 // Предметы, инвентарь, рецепты и характеристики оружия.
-export type ItemId = 'wood' | 'stone' | 'berries' | 'spear' | 'bow' | 'arrow';
+export type ItemId = 'wood' | 'stone' | 'berries' | 'meat' | 'spear' | 'bow' | 'arrow' | 'bomb';
 
 /** Инвентарь: количество по предметам. Отсутствие ключа = 0. */
 export type Inventory = Partial<Record<ItemId, number>>;
@@ -34,12 +34,14 @@ export interface Recipe {
   out: ItemId;
   n: number;
   label: string;
+  bench?: boolean; // требуется верстак рядом
 }
 
 export const RECIPES: Record<string, Recipe> = {
   spear: { cost: { wood: 80, stone: 10 }, out: 'spear', n: 1, label: 'Копьё' },
-  bow: { cost: { wood: 200 }, out: 'bow', n: 1, label: 'Лук' },
-  arrow: { cost: { wood: 25, stone: 10 }, out: 'arrow', n: 5, label: 'Стрелы ×5' },
+  bow: { cost: { wood: 200 }, out: 'bow', n: 1, label: 'Лук', bench: true },
+  arrow: { cost: { wood: 25, stone: 10 }, out: 'arrow', n: 5, label: 'Стрелы ×5', bench: true },
+  bomb: { cost: { wood: 200, stone: 150 }, out: 'bomb', n: 1, label: 'Сатчель-бомба', bench: true },
 };
 
 // ── оружие ───────────────────────────────────────
@@ -75,6 +77,36 @@ export const COLD_DAMAGE_AT = 80;               // с этого уровня х
 export const STARVE_DPS = 0.5;                  // урон при нулевом голоде/жажде
 export const COLD_DPS = 1.0;
 export const EAT_BERRIES_GAIN = 20;
+export const EAT_MEAT_GAIN = 35;
+
+// ── животные ─────────────────────────────────────
+export type AnimalKind = 'deer' | 'wolf';
+export const DEER_HP = 40;
+export const WOLF_HP = 60;
+export const DEER_MEAT = 5;
+export const WOLF_MEAT = 3;
+export const DEER_FLEE_DIST = 14;
+export const WOLF_AGGRO_DIST = 16;
+export const WOLF_BITE_RANGE = 1.7;
+export const WOLF_BITE_DMG = 10;
+export const WOLF_BITE_COOLDOWN_MS = 1300;
+export const ANIMAL_RESPAWN_MS = 120_000;
+
+export interface NetAnimal {
+  id: number;
+  kind: AnimalKind;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+// ── взрывчатка ───────────────────────────────────
+export const BOMB_FUSE_MS = 5000;
+export const BOMB_DAMAGE = 350;
+export const BOMB_SPLASH_DAMAGE = 150;
+export const BOMB_SPLASH_RADIUS = 3.5;
+export const BOMB_PLANT_RANGE = 4;
 export const DRINK_GAIN = 40;
 export const NORTH_Z = -180;                    // севернее — снега
 

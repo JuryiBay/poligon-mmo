@@ -164,6 +164,13 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'drink' && joined) {
       const v = game.drink(id, Date.now());
       if (v) send(ws, { t: 'vitals', v });
+    } else if (msg.t === 'bomb' && joined) {
+      const res = game.plantBomb(id, msg.id, Date.now());
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        broadcast({ t: 'planted', id: typeof msg.id === 'number' ? msg.id : 0, at: res.at });
+        persist(token, res.inv);
+      }
     } else if (msg.t === 'use' && joined) {
       const res = game.use(id, msg.id);
       if (res) {
@@ -239,6 +246,38 @@ setInterval(() => {
     broadcast({ t: 'bagGone', id: bagId });
   }
 
+  // животные: волки кусают, туши возрождаются
+  for (const bite of game.tickAnimals(dt, Date.now())) {
+    const ws = sockets.get(bite.victimId);
+    if (ws) send(ws, { t: 'hp', hp: bite.outcome.hp });
+    if (bite.outcome.died) {
+      if (ws) {
+        send(ws, { t: 'death', by: 'волк' });
+        if (bite.outcome.respawn) {
+          send(ws, { t: 'respawn', x: bite.outcome.respawn.x, y: bite.outcome.respawn.y, z: bite.outcome.respawn.z, hp: 100 });
+        }
+      }
+      broadcast({ t: 'kill', killer: 'Волк', victim: bite.outcome.victimName });
+      if (bite.outcome.bag) broadcast({ t: 'bag', bag: bite.outcome.bag });
+      const victim = game.players.get(bite.victimId);
+      if (victim) persist(victim.token, victim.inv);
+    }
+  }
+  game.tickAnimalRespawns(Date.now());
+
+  // бомбы взрываются
+  for (const boom of game.tickBombs(Date.now())) {
+    broadcast({ t: 'boom', x: boom.x, y: boom.y, z: boom.z });
+    for (const id2 of boom.gone) {
+      broadcast({ t: 'structGone', id: id2 });
+      if (db) db.deleteStructure(id2);
+    }
+    for (const h of boom.hurt) {
+      broadcast({ t: 'structHp', id: h.id, hp: h.hp, max: h.max });
+      if (db) db.updateStructure(h.id, h.hp, !!game.build.all.get(h.id)?.open);
+    }
+  }
+
   // выживание: голод/жажда/холод, возможна смерть от среды
   for (const ev of game.tickVitals(dt, Date.now())) {
     const ws = sockets.get(ev.id);
@@ -267,10 +306,11 @@ setInterval(() => {
   if (snapAccum >= 1 / SNAPSHOT_RATE) {
     snapAccum = 0;
     const players = game.snapshotPlayers();
+    const animals = game.snapshotAnimals();
     const time = Date.now();
     for (const [pid, ws] of sockets) {
       const p = game.players.get(pid);
-      send(ws, { t: 'snap', time, last: p?.lastSeq ?? 0, players });
+      send(ws, { t: 'snap', time, last: p?.lastSeq ?? 0, players, animals });
     }
   }
 }, 1000 / TICK_RATE);

@@ -32,4 +32,6 @@ export const sfx = {
   hitmark: () => blip(520, 0.06, 'square', 0.14),
   death: () => { blip(90, 0.5, 'sawtooth', 0.3); blip(60, 0.7, 'triangle', 0.2); },
   loot: () => { blip(340, 0.07, 'triangle', 0.15); blip(500, 0.09, 'triangle', 0.12); },
+  boom: () => { blip(50, 0.7, 'sawtooth', 0.5); blip(35, 1.0, 'triangle', 0.4); blip(120, 0.25, 'square', 0.3); },
+  tick: () => blip(900, 0.05, 'square', 0.1),
 };

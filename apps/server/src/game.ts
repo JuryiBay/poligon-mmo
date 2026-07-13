@@ -10,9 +10,13 @@ import {
   ARROW_DAMAGE, BOW_MAX_DIST, BOW_HIT_RADIUS, BOW_COOLDOWN_MS,
   HUNGER_PER_SEC, THIRST_PER_SEC, COLD_GAIN_NIGHT, COLD_GAIN_NORTH, COLD_DECAY,
   FIRE_WARM_RADIUS, COLD_DAMAGE_AT, STARVE_DPS, COLD_DPS,
-  EAT_BERRIES_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH,
+  EAT_BERRIES_GAIN, EAT_MEAT_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH, groundAt,
+  ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_FLEE_DIST, WOLF_AGGRO_DIST,
+  WOLF_BITE_RANGE, WOLF_BITE_DMG, WOLF_BITE_COOLDOWN_MS, ANIMAL_RESPAWN_MS,
+  BOMB_FUSE_MS, BOMB_DAMAGE, BOMB_SPLASH_DAMAGE, BOMB_SPLASH_RADIUS, BOMB_PLANT_RANGE,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
+  type AnimalKind, type NetAnimal,
 } from '@p7/shared';
 
 const MAX_PLAYERS = 40;
@@ -40,6 +44,17 @@ export interface GamePlayer {
   lastMeleeAt: number;
   lastShotAt: number;
   lastConsumeAt: number;
+}
+
+interface AnimalState {
+  id: number;
+  kind: AnimalKind;
+  x: number; y: number; z: number;
+  yaw: number;
+  hp: number;
+  dirX: number; dirZ: number;
+  wanderT: number;
+  lastBiteAt: number;
 }
 
 export interface DamageOutcome {
@@ -73,6 +88,11 @@ export class Game {
   private colorIdx = 0;
   private structSeq = 0;
   private bagSeq = 0;
+  private animals = new Map<number, AnimalState>();
+  private animalSeq = 0;
+  private animalsSpawned = false;
+  private animalRespawns: Array<{ kind: AnimalKind; at: number }> = [];
+  private bombs: Array<{ structId: number; at: number; x: number; y: number; z: number }> = [];
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
 
@@ -193,7 +213,7 @@ export class Game {
     const p = this.players.get(playerId);
     if (!p) return null;
     if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling'
-      && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard') return null;
+      && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard' && kind !== 'workbench') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
@@ -276,7 +296,16 @@ export class Game {
       if (dot < MELEE_ARC_DOT) continue;
       if (dist < bestDist + 0.001) { bestDist = dist; victim = p; }
     }
-    if (!victim) return null;
+    if (!victim) {
+      const animalId = this.animalInMelee(attackerId);
+      if (animalId === null) return null;
+      const r = this.damageAnimal(animalId, stats.damage, now);
+      if (!r) return null;
+      return {
+        victimId: `animal:${animalId}`, victimName: r.name,
+        hp: 0, died: r.died, bag: r.bag, respawn: null,
+      };
+    }
     return this.applyDamage(victim, stats.damage, now);
   }
 
@@ -304,27 +333,38 @@ export class Game {
     const from = { x: a.state.x, y: a.state.y + 1.5, z: a.state.z };
 
     let victim: GamePlayer | null = null;
+    let animalHit: AnimalState | null = null;
     let bestT = BOW_MAX_DIST;
+    const ray = (tx: number, ty: number, tz: number): number | null => {
+      const cx = tx - from.x, cy = ty - from.y, cz = tz - from.z;
+      const t = cx * dir.x + cy * dir.y + cz * dir.z;
+      if (t < 0.5 || t > BOW_MAX_DIST) return null;
+      const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
+      if (Math.sqrt(px * px + py * py + pz * pz) > BOW_HIT_RADIUS) return null;
+      return t;
+    };
     for (const p of this.players.values()) {
       if (p.id === shooterId) continue;
-      const cx = p.state.x - from.x;
-      const cy = p.state.y + 1.0 - from.y;
-      const cz = p.state.z - from.z;
-      const t = cx * dir.x + cy * dir.y + cz * dir.z; // проекция на луч
-      if (t < 0.5 || t > BOW_MAX_DIST) continue;
-      const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
-      const miss = Math.sqrt(px * px + py * py + pz * pz);
-      if (miss > BOW_HIT_RADIUS) continue;
-      if (t < bestT) { bestT = t; victim = p; }
+      const t = ray(p.state.x, p.state.y + 1.0, p.state.z);
+      if (t !== null && t < bestT) { bestT = t; victim = p; animalHit = null; }
+    }
+    for (const an of this.animals.values()) {
+      const t = ray(an.x, an.y + 0.6, an.z);
+      if (t !== null && t < bestT) { bestT = t; victim = null; animalHit = an; }
     }
 
     const to = victim
       ? { x: victim.state.x, y: victim.state.y + 1.0, z: victim.state.z }
-      : { x: from.x + dir.x * BOW_MAX_DIST, y: from.y + dir.y * BOW_MAX_DIST, z: from.z + dir.z * BOW_MAX_DIST };
-    return {
-      outcome: victim ? this.applyDamage(victim, ARROW_DAMAGE, now) : null,
-      from, to,
-    };
+      : animalHit
+        ? { x: animalHit.x, y: animalHit.y + 0.6, z: animalHit.z }
+        : { x: from.x + dir.x * BOW_MAX_DIST, y: from.y + dir.y * BOW_MAX_DIST, z: from.z + dir.z * BOW_MAX_DIST };
+    let outcome: DamageOutcome | null = null;
+    if (victim) outcome = this.applyDamage(victim, ARROW_DAMAGE, now);
+    else if (animalHit) {
+      const r = this.damageAnimal(animalHit.id, ARROW_DAMAGE, now);
+      if (r) outcome = { victimId: `animal:${animalHit.id}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
+    }
+    return { outcome, from, to };
   }
 
   /** Крафт по рецепту. */
@@ -333,6 +373,7 @@ export class Game {
     if (!p || typeof recipeId !== 'string') return null;
     const r = RECIPES[recipeId];
     if (!r) return null;
+    if (r.bench && !this.build.benchNear(p.state.x, p.state.z)) return null;
     if (!hasCost(p.inv, r.cost)) return null;
     p.inv = invAdd(applyCost(p.inv, r.cost), r.out, r.n);
     return { inv: p.inv, label: r.label };
@@ -350,11 +391,19 @@ export class Game {
   /** Съесть ягоды. */
   eat(playerId: string, now: number): { inv: Inventory; vitals: Vitals } | null {
     const p = this.players.get(playerId);
-    if (!p || invGet(p.inv, 'berries') <= 0) return null;
+    if (!p) return null;
     if (now - p.lastConsumeAt < 700) return null;
+    const hasBerries = invGet(p.inv, 'berries') > 0;
+    const hasMeat = invGet(p.inv, 'meat') > 0;
+    if (!hasBerries && !hasMeat) return null;
     p.lastConsumeAt = now;
-    p.inv = invAdd(p.inv, 'berries', -1);
-    p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + EAT_BERRIES_GAIN) };
+    if (hasMeat) {
+      p.inv = invAdd(p.inv, 'meat', -1);
+      p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + EAT_MEAT_GAIN) };
+    } else {
+      p.inv = invAdd(p.inv, 'berries', -1);
+      p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + EAT_BERRIES_GAIN) };
+    }
     return { inv: p.inv, vitals: p.vitals };
   }
 
@@ -478,6 +527,167 @@ export class Game {
     const gone = st.hp <= 0;
     if (gone) this.build.remove(id);
     return { id, hp: st.hp, max: structMaxHp(st.kind), gone };
+  }
+
+  private spawnAnimal(kind: AnimalKind): void {
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 40 + Math.random() * (ISLAND_RADIUS - 70);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (kind === 'wolf' && z > 60) continue; // волки — центр и север
+      const y = terrainH(x, z);
+      if (y < 1.2) continue;
+      this.animals.set(++this.animalSeq, {
+        id: this.animalSeq, kind, x, y, z, yaw: a,
+        hp: kind === 'deer' ? DEER_HP : WOLF_HP,
+        dirX: 0, dirZ: 0, wanderT: 0, lastBiteAt: 0,
+      });
+      return;
+    }
+  }
+
+  /** AI животных: олени пасутся и бегут, волки охотятся. */
+  tickAnimals(dt: number, now: number): Array<{ victimId: string; outcome: DamageOutcome }> {
+    if (!this.animalsSpawned) {
+      this.animalsSpawned = true;
+      for (let i = 0; i < 14; i++) this.spawnAnimal('deer');
+      for (let i = 0; i < 9; i++) this.spawnAnimal('wolf');
+    }
+    const bites: Array<{ victimId: string; outcome: DamageOutcome }> = [];
+    const colliders = this.build.colliders();
+    for (const a of this.animals.values()) {
+      let nearest: GamePlayer | null = null;
+      let nd = 1e9;
+      for (const p of this.players.values()) {
+        const d = Math.hypot(p.state.x - a.x, p.state.z - a.z);
+        if (d < nd) { nd = d; nearest = p; }
+      }
+      let speed = a.kind === 'deer' ? 1.3 : 1.1;
+      if (a.kind === 'deer' && nearest && nd < DEER_FLEE_DIST) {
+        const inv = 1 / Math.max(nd, 0.01);
+        a.dirX = (a.x - nearest.state.x) * inv;
+        a.dirZ = (a.z - nearest.state.z) * inv;
+        speed = 6.5;
+      } else if (a.kind === 'wolf' && nearest && nd < WOLF_AGGRO_DIST) {
+        const inv = 1 / Math.max(nd, 0.01);
+        a.dirX = (nearest.state.x - a.x) * inv;
+        a.dirZ = (nearest.state.z - a.z) * inv;
+        speed = 5.8;
+        if (nd < WOLF_BITE_RANGE && now - a.lastBiteAt > WOLF_BITE_COOLDOWN_MS) {
+          a.lastBiteAt = now;
+          bites.push({ victimId: nearest.id, outcome: this.applyDamage(nearest, WOLF_BITE_DMG, now) });
+        }
+      } else {
+        a.wanderT -= dt;
+        if (a.wanderT <= 0) {
+          const ang = Math.random() * Math.PI * 2;
+          a.dirX = Math.cos(ang);
+          a.dirZ = Math.sin(ang);
+          a.wanderT = 2 + Math.random() * 5;
+        }
+      }
+      let nx = a.x + a.dirX * speed * dt;
+      let nz = a.z + a.dirZ * speed * dt;
+      const rr = Math.hypot(nx, nz);
+      if (rr > ISLAND_RADIUS - 15) { a.dirX = -nx / rr; a.dirZ = -nz / rr; nx = a.x; nz = a.z; }
+      a.x = nx; a.z = nz;
+      a.y = groundAt(nx, nz, colliders);
+      if (Math.abs(a.dirX) + Math.abs(a.dirZ) > 0.01) a.yaw = Math.atan2(-a.dirX, -a.dirZ);
+    }
+    return bites;
+  }
+
+  tickAnimalRespawns(now: number): void {
+    const due = this.animalRespawns.filter((r) => r.at <= now);
+    this.animalRespawns = this.animalRespawns.filter((r) => r.at > now);
+    for (const r of due) this.spawnAnimal(r.kind);
+  }
+
+  snapshotAnimals(): NetAnimal[] {
+    return Array.from(this.animals.values()).map((a) => ({
+      id: a.id, kind: a.kind,
+      x: Math.round(a.x * 100) / 100, y: Math.round(a.y * 100) / 100, z: Math.round(a.z * 100) / 100,
+      yaw: Math.round(a.yaw * 100) / 100,
+    }));
+  }
+
+  /** Урон животному; смерть — мясо мешком и таймер возрождения. */
+  damageAnimal(id: number, dmg: number, now: number):
+    { name: string; died: boolean; bag: LootBag | null } | null {
+    const a = this.animals.get(id);
+    if (!a) return null;
+    a.hp -= dmg;
+    const name = a.kind === 'deer' ? 'Олень' : 'Волк';
+    if (a.hp > 0) return { name, died: false, bag: null };
+    const bag: LootBag = {
+      id: ++this.bagSeq, x: a.x, y: a.y, z: a.z,
+      inv: { meat: a.kind === 'deer' ? DEER_MEAT : WOLF_MEAT },
+    };
+    this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
+    this.animals.delete(id);
+    this.animalRespawns.push({ kind: a.kind, at: now + ANIMAL_RESPAWN_MS });
+    return { name, died: true, bag };
+  }
+
+  /** Ближайшее животное в конусе удара. */
+  animalInMelee(attackerId: string): number | null {
+    const a = this.players.get(attackerId);
+    if (!a) return null;
+    const stats = TOOLS[a.tool];
+    const fx = -Math.sin(a.state.yaw), fz = -Math.cos(a.state.yaw);
+    let best: number | null = null, bd = stats.range + 0.4;
+    for (const an of this.animals.values()) {
+      const dx = an.x - a.state.x, dz = an.z - a.state.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > stats.range + 0.4 || dist < 0.01) continue;
+      const dot = (dx / dist) * fx + (dz / dist) * fz;
+      if (dot < MELEE_ARC_DOT) continue;
+      if (dist < bd) { bd = dist; best = an.id; }
+    }
+    return best;
+  }
+
+  /** Заложить бомбу на постройку. */
+  plantBomb(playerId: string, structId: unknown, now: number):
+    { at: number; inv: Inventory; x: number; y: number; z: number } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof structId !== 'number') return null;
+    if (invGet(p.inv, 'bomb') <= 0) return null;
+    const st = this.build.all.get(structId);
+    if (!st) return null;
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > BOMB_PLANT_RANGE + 1) return null;
+    p.inv = invAdd(p.inv, 'bomb', -1);
+    const at = now + BOMB_FUSE_MS;
+    this.bombs.push({ structId, at, x: c.x, y: st.y + 1, z: c.z });
+    return { at, inv: p.inv, x: c.x, y: st.y + 1, z: c.z };
+  }
+
+  /** Сработавшие бомбы: урон цели и соседям. */
+  tickBombs(now: number):
+    Array<{ x: number; y: number; z: number; gone: number[]; hurt: Array<{ id: number; hp: number; max: number }> }> {
+    const due = this.bombs.filter((b) => b.at <= now);
+    if (due.length === 0) return [];
+    this.bombs = this.bombs.filter((b) => b.at > now);
+    const out = [];
+    for (const b of due) {
+      const gone: number[] = [];
+      const hurt: Array<{ id: number; hp: number; max: number }> = [];
+      const hitOne = (st: Structure, dmg: number) => {
+        st.hp = Math.max(0, st.hp - dmg);
+        if (st.hp <= 0) { this.build.remove(st.id); gone.push(st.id); }
+        else hurt.push({ id: st.id, hp: st.hp, max: structMaxHp(st.kind) });
+      };
+      const target = this.build.all.get(b.structId);
+      if (target) hitOne(target, BOMB_DAMAGE);
+      for (const st of Array.from(this.build.all.values())) {
+        if (st.id === b.structId) continue;
+        const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+        if (Math.hypot(c.x - b.x, c.z - b.z) <= BOMB_SPLASH_RADIUS) hitOne(st, BOMB_SPLASH_DAMAGE);
+      }
+      out.push({ x: b.x, y: b.y, z: b.z, gone, hurt });
+    }
+    return out;
   }
 
   /** Вернуть id нод, возродившихся к моменту now. */

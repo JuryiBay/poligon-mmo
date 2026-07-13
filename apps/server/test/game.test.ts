@@ -434,6 +434,60 @@ describe('Game', () => {
     expect(g.place('b', 'foundation', 30, 10, null, 4000)).not.toBeNull();
   });
 
+  test('животные: спавнятся, топор убивает, мясо падает мешком', () => {
+    const g = new Game();
+    g.tickAnimals(0.03, 1000); // первый тик — спавн
+    expect(g.snapshotAnimals().length).toBeGreaterThan(15);
+    const p = g.addPlayer('a', 'Охотник', 0.5)!;
+    const an = g.snapshotAnimals()[0];
+    // встаём вплотную и смотрим на зверя
+    p.state = { ...p.state, x: an.x, z: an.z + 1.5, y: an.y, yaw: Math.atan2(an.x - p.state.x, an.z - (an.z + 1.5)) };
+    p.state = { ...p.state, yaw: Math.atan2(-(an.x - p.state.x), -(an.z - p.state.z)) };
+    let died = false;
+    let t = 10_000;
+    for (let i = 0; i < 12 && !died; i++) {
+      const r = g.melee('a', t);
+      if (r && r.died) { died = true; expect(r.bag).not.toBeNull(); expect(r.bag!.inv.meat).toBeGreaterThan(0); }
+      t += 600;
+    }
+    expect(died).toBe(true);
+  });
+
+  test('верстак: лук без верстака не скрафтить, рядом — можно', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Мастер', 0.5)!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 1000, stone: 400 };
+    expect(g.craft('a', 'bow')).toBeNull();          // нет верстака
+    expect(g.craft('a', 'spear')).not.toBeNull();    // копьё — без верстака
+    expect(g.place('a', 'workbench', 10, 10, null, 1000)).not.toBeNull();
+    expect(g.craft('a', 'bow')).not.toBeNull();      // теперь можно
+    expect(g.craft('a', 'bomb')).not.toBeNull();
+  });
+
+  test('бомба: закладка тратит сатчель, взрыв сносит стену и цепляет соседей', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Подрывник', 0.5)!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 1000, stone: 500, bomb: 1 };
+    g.place('a', 'foundation', 10, 10, null, 1000);
+    const wall = g.place('a', 'wall', 10, 10, 'h', 2000)!;
+    const wall2 = g.place('a', 'wall', 10, 10, 'v', 3000)!;
+    const res = g.plantBomb('a', wall.s.id, 5000);
+    expect(res).not.toBeNull();
+    expect(res!.inv.bomb ?? 0).toBe(0);
+    expect(g.plantBomb('a', wall2.s.id, 5100)).toBeNull(); // бомб больше нет
+    // до срока не взрывается
+    expect(g.tickBombs(7000)).toHaveLength(0);
+    const booms = g.tickBombs(11_000);
+    expect(booms).toHaveLength(1);
+    expect(booms[0].gone).toContain(wall.s.id);        // 350 > 250 — стена в щепки
+    // соседняя стена (в 2 м) словила сплэш 150: 250-150=100
+    const hurt = booms[0].hurt.find((h) => h.id === wall2.s.id);
+    expect(hurt).toBeDefined();
+    expect(hurt!.hp).toBe(100);
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

@@ -1,7 +1,7 @@
 // Протокол клиент↔сервер (JSON поверх WebSocket; бинарный формат — позже).
 import type { InputCmd } from './sim.js';
 import type { Structure, StructKind, EdgeType } from './build.js';
-import type { Inventory, Vitals } from './items.js';
+import type { Inventory, Vitals, NetAnimal } from './items.js';
 
 export type { Inventory } from './items.js';
 
@@ -58,6 +58,7 @@ export type ClientMsg =
   | { t: 'loot'; bagId: number }
   | { t: 'use'; id: number }
   | { t: 'smash'; id: number }
+  | { t: 'bomb'; id: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
@@ -66,7 +67,7 @@ export type ServerMsg =
   | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; vitals: Vitals }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
-  | { t: 'snap'; time: number; last: number; players: NetPlayer[] }
+  | { t: 'snap'; time: number; last: number; players: NetPlayer[]; animals: NetAnimal[] }
   | { t: 'inv'; inv: Inventory; gained?: { res: string; amount: number } }
   | { t: 'nodeDep'; id: number }
   | { t: 'nodeUp'; id: number }
@@ -74,6 +75,8 @@ export type ServerMsg =
   | { t: 'doorState'; id: number; open: boolean }
   | { t: 'structHp'; id: number; hp: number; max: number }
   | { t: 'structGone'; id: number }
+  | { t: 'boom'; x: number; y: number; z: number }
+  | { t: 'planted'; id: number; at: number }
   | { t: 'hp'; hp: number }
   | { t: 'vitals'; v: Vitals }
   | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }

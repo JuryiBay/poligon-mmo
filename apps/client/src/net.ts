@@ -2,7 +2,7 @@
 import {
   PROTOCOL_VERSION,
   type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
-  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals,
+  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type NetAnimal,
 } from '@p7/shared';
 
 export interface NetEvents {
@@ -22,7 +22,9 @@ export interface NetEvents {
   onBagGone(id: number): void;
   onJoined(p: NetPlayer): void;
   onLeft(id: string): void;
-  onSnap(time: number, last: number, players: NetPlayer[]): void;
+  onSnap(time: number, last: number, players: NetPlayer[], animals: NetAnimal[]): void;
+  onBoom(x: number, y: number, z: number): void;
+  onPlanted(id: number, at: number): void;
   onInv(inv: Inventory, gained?: { res: string; amount: number }): void;
   onNodeDep(id: number): void;
   onNodeUp(id: number): void;
@@ -68,7 +70,9 @@ export class Net {
         case 'bagGone': this.events.onBagGone(msg.id); break;
         case 'joined': this.events.onJoined(msg.p); break;
         case 'left': this.events.onLeft(msg.id); break;
-        case 'snap': this.events.onSnap(msg.time, msg.last, msg.players); break;
+        case 'snap': this.events.onSnap(msg.time, msg.last, msg.players, msg.animals ?? []); break;
+        case 'boom': this.events.onBoom(msg.x, msg.y, msg.z); break;
+        case 'planted': this.events.onPlanted(msg.id, msg.at); break;
         case 'inv': this.events.onInv(msg.inv, msg.gained); break;
         case 'nodeDep': this.events.onNodeDep(msg.id); break;
         case 'nodeUp': this.events.onNodeUp(msg.id); break;
@@ -117,6 +121,7 @@ export class Net {
 
   sendShoot(): void { this.send({ t: 'shoot' }); }
   sendUse(id: number): void { this.send({ t: 'use', id }); }
+  sendBomb(id: number): void { this.send({ t: 'bomb', id }); }
   sendSmash(id: number): void { this.send({ t: 'smash', id }); }
   sendCraft(recipe: string): void { this.send({ t: 'craft', recipe }); }
   sendTool(tool: string): void { this.send({ t: 'tool', tool }); }
