@@ -23,6 +23,7 @@ export interface NetPlayer {
   yaw: number;
   grounded: boolean; // нужно себе для реконсиляции предсказания
   moving: boolean;
+  g?: string; // одежда: буквы h(шапка) j(ватник) p(штаны) b(сапоги)
 }
 
 // ── бой ──────────────────────────────────────────
@@ -54,6 +55,7 @@ export type ClientMsg =
   | { t: 'craft'; recipe: string }
   | { t: 'tool'; tool: string }
   | { t: 'equip'; item: string }
+  | { t: 'drop'; item: string; n: number }
   | { t: 'eat' }
   | { t: 'cook' }
   | { t: 'drink' }

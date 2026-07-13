@@ -413,6 +413,24 @@ export class Game {
     return Object.values(p.gear) as string[];
   }
 
+  /** Выбросить предметы мешком под ноги (поделиться с другом). */
+  drop(playerId: string, item: unknown, n: unknown, now: number): { inv: Inventory; bag: LootBag } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof item !== 'string' || typeof n !== 'number') return null;
+    const count = Math.min(Math.max(1, Math.floor(n)), invGet(p.inv, item as keyof typeof p.inv));
+    if (count <= 0) return null;
+    p.inv = invAdd(p.inv, item as keyof typeof p.inv, -count);
+    const bag: LootBag = {
+      id: ++this.bagSeq,
+      x: p.state.x + Math.sin(p.state.yaw) * -1.2,
+      y: p.state.y,
+      z: p.state.z + Math.cos(p.state.yaw) * -1.2,
+      inv: { [item]: count },
+    };
+    this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
+    return { inv: p.inv, bag };
+  }
+
   /** Смена инструмента в руках (нужно владеть предметом). */
   setTool(playerId: string, tool: unknown): boolean {
     const p = this.players.get(playerId);
@@ -576,7 +594,7 @@ export class Game {
 
   /** Удар по постройке: рейд. Урон зависит от инструмента. */
   smash(playerId: string, id: unknown, now: number):
-    { id: number; hp: number; max: number; gone: boolean } | null {
+    { id: number; hp: number; max: number; gone: boolean; repaired?: boolean; inv?: Inventory } | null {
     const p = this.players.get(playerId);
     if (!p || typeof id !== 'number') return null;
     if (now - p.lastMeleeAt < MELEE_COOLDOWN_MS) return null;
@@ -585,11 +603,19 @@ export class Game {
     const c = structureCenter(st.kind, st.gx, st.gz, st.et);
     if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > 3.6) return null;
     p.lastMeleeAt = now;
+    const max = structMaxHp(st.kind);
+    // своя постройка + топор = РЕМОНТ (5 дерева → +25 прочности)
+    if (st.ownerTag === tokenTag(p.token) && p.tool === 'axe' && st.hp < max) {
+      if (invGet(p.inv, 'wood') < 5) return { id, hp: st.hp, max, gone: false };
+      p.inv = invAdd(p.inv, 'wood', -5);
+      st.hp = Math.min(max, st.hp + 25);
+      return { id, hp: st.hp, max, gone: false, repaired: true, inv: p.inv };
+    }
     const dmg = p.tool === 'axe' ? 8 : p.tool === 'spear' ? 4 : 2;
     st.hp = Math.max(0, st.hp - dmg);
     const gone = st.hp <= 0;
     if (gone) this.build.remove(id);
-    return { id, hp: st.hp, max: structMaxHp(st.kind), gone };
+    return { id, hp: st.hp, max, gone };
   }
 
   private spawnAnimal(kind: AnimalKind): void {
@@ -791,6 +817,7 @@ export class Game {
         yaw: round3(p.state.yaw),
         grounded: p.state.grounded,
         moving: p.moving,
+        g: (p.gear.head ? 'h' : '') + (p.gear.body ? 'j' : '') + (p.gear.legs ? 'p' : '') + (p.gear.feet ? 'b' : ''),
       });
     }
     return out;

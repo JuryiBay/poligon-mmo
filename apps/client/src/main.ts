@@ -151,6 +151,7 @@ let lastSwing = 0;
 let lastShotClientAt = 0;
 let kick = 0;          // отдача удара в камере
 let bobPhase = 0;      // фаза шага
+let stepAccum = 0;     // таймер звука шагов
 let inv: Inventory = { wood: 0, stone: 0 };
 let hp = PLAYER_MAX_HP;
 let vitals: Vitals = { hunger: 100, thirst: 100, cold: 0 };
@@ -629,6 +630,7 @@ const net = new Net({
   },
   onStructHp(_id, hpLeft, max) {
     floatText(`🧱 ${Math.ceil(hpLeft)}/${max}`);
+    lastStructHp = { id: _id, hp: hpLeft };
   },
   onStructGone(id) {
     buildState.remove(id);
@@ -923,6 +925,8 @@ function releaseCursor(): void {
 
 let gear: string[] = [];
 let pendingCraft: { label: string; at: number } | null = null;
+let lastStructHp: { id: number; hp: number } | null = null;
+void lastStructHp;
 const ICONS: Record<string, string> = {
   wood: '🪵', stone: '🪨', berries: '🫐', meat: '🍖', cookedmeat: '🍗', hide: '🐾',
   spear: '🔱', bow: '🏹', arrow: '➶', bomb: '💣', revolver: '🔫', bullet: '••',
@@ -1023,7 +1027,13 @@ function refreshInvPanel(): void {
       cnt.className = 'cnt';
       cnt.textContent = `×${n}`;
       cell.appendChild(cnt);
-      cell.addEventListener('click', () => {
+      cell.addEventListener('click', (ev) => {
+        if ((ev as MouseEvent).shiftKey) {
+          net.sendDrop(id, 10);
+          floatText(`выброшено: ${ICONS[id] ?? id} — мешок под ногами`);
+          sfx.loot();
+          return;
+        }
         if (FOOD_ITEMS.has(id)) { net.sendEat(); sfx.loot(); }
         else if (CLOTHES.has(id)) { net.sendEquip(id); sfx.hitWood(); }
         else if (TOOL_ITEMS.has(id)) { selectTool(id as ToolId); sfx.tick(); }
@@ -1260,6 +1270,11 @@ function frame(): void {
     const movingNow = (Math.abs(inp.mx) > 0.05 || Math.abs(inp.my) > 0.05) && selfState.grounded;
     if (movingNow) bobPhase += dt * (inp.run ? 13 : 9);
     const bob = movingNow ? Math.sin(bobPhase) * (inp.run ? 0.05 : 0.03) : 0;
+    stepAccum += dt;
+    if (movingNow && stepAccum > (inp.run ? 0.28 : 0.4)) {
+      stepAccum = 0;
+      sfx.step(!!inp.run);
+    }
     const targetFov = movingNow && inp.run ? 82 : 75;
     if (Math.abs(camera.fov - targetFov) > 0.1) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);

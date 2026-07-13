@@ -18,6 +18,13 @@ interface Avatar {
   phase: number;
   buffer: SnapPoint[];
   lastMoving: boolean;
+  baseColor: THREE.Color;
+  torsoMat: THREE.MeshStandardMaterial;
+  pantsMat: THREE.MeshStandardMaterial;
+  hatMesh: THREE.Mesh;
+  bootL: THREE.Mesh;
+  bootR: THREE.Mesh;
+  gearStr: string;
 }
 
 function makeNameSprite(name: string): THREE.Sprite {
@@ -56,7 +63,16 @@ function makeAvatar(p: NetPlayer, shadows: boolean): Avatar {
   const group = new THREE.Group();
   group.add(box(0.46, 0.56, 0.26, bodyMat, 0, 1.08));      // корпус
   group.add(box(0.3, 0.3, 0.3, skinMat, 0, 1.52));          // голова
-  group.add(box(0.32, 0.1, 0.32, limbMat, 0, 1.7));         // шапка
+  const hatMesh = box(0.36, 0.16, 0.36,
+    new THREE.MeshStandardMaterial({ color: '#6b4f35', flatShading: true }), 0, 1.72);
+  hatMesh.visible = false;                                   // ушанка — когда надета
+  group.add(hatMesh);
+  const bootMat = new THREE.MeshStandardMaterial({ color: '#3a2e20', flatShading: true });
+  const bootL = box(0.17, 0.14, 0.22, bootMat, -0.13, 0.07, 0.02);
+  const bootR = box(0.17, 0.14, 0.22, bootMat, 0.13, 0.07, 0.02);
+  bootL.visible = false;
+  bootR.visible = false;
+  group.add(bootL, bootR);
 
   const mkLimb = (x: number, y: number, h: number, mat: THREE.Material) => {
     const pivot = new THREE.Group();
@@ -71,7 +87,10 @@ function makeAvatar(p: NetPlayer, shadows: boolean): Avatar {
   const armR = mkLimb(0.3, 1.3, 0.62, limbMat);
 
   group.add(makeNameSprite(p.name));
-  return { group, legL, legR, armL, armR, phase: 0, buffer: [], lastMoving: false };
+  return {
+    group, legL, legR, armL, armR, phase: 0, buffer: [], lastMoving: false,
+    baseColor: color, torsoMat: bodyMat, pantsMat, hatMesh, bootL, bootR, gearStr: '',
+  };
 }
 
 export class RemotePlayers {
@@ -107,6 +126,15 @@ export class RemotePlayers {
       let av = this.avatars.get(p.id);
       if (!av) { this.add(p); av = this.avatars.get(p.id)!; }
       av.buffer.push({ t: time, x: p.x, y: p.y, z: p.z, yaw: p.yaw, moving: p.moving });
+      const g = p.g ?? '';
+      if (g !== av.gearStr) {
+        av.gearStr = g;
+        av.hatMesh.visible = g.includes('h');
+        av.bootL.visible = g.includes('b');
+        av.bootR.visible = g.includes('b');
+        av.torsoMat.color.set(g.includes('j') ? '#4a5240' : `#${av.baseColor.getHexString()}`);
+        av.pantsMat.color.set(g.includes('p') ? '#5b4a33' : '#3a3f3a');
+      }
       if (av.buffer.length > 40) av.buffer.splice(0, av.buffer.length - 40);
     }
   }

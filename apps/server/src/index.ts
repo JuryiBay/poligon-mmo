@@ -187,9 +187,20 @@ wss.on('connection', (ws) => {
         const st = game.build.all.get(res.id);
         if (db && st) db.updateStructure(res.id, st.hp, !!st.open);
       }
+    } else if (msg.t === 'drop' && joined) {
+      const res = game.drop(id, msg.item, msg.n, Date.now());
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        broadcast({ t: 'bag', bag: res.bag });
+        persist(token, res.inv);
+      }
     } else if (msg.t === 'smash' && joined) {
       const res = game.smash(id, msg.id, Date.now());
       if (res) {
+        if (res.repaired && res.inv) {
+          send(ws, { t: 'inv', inv: res.inv });
+          persist(token, res.inv);
+        }
         if (res.gone) {
           broadcast({ t: 'structGone', id: res.id });
           if (db) db.deleteStructure(res.id);

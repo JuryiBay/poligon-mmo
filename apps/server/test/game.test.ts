@@ -602,6 +602,45 @@ describe('Game', () => {
     expect(Math.hypot(p.state.x - 20, p.state.z - 20)).toBeLessThan(4);
   });
 
+  test('ремонт: удар топором по СВОЕЙ постройке чинит за дерево, чужая — ломается', () => {
+    const g = new Game();
+    const own = g.addPlayer('o', 'Хоз', 0.5, 'ток-о')!;
+    own.state = { ...own.state, x: 20, z: 20 };
+    own.inv = { wood: 300 };
+    const w = g.place('o', 'foundation', 10, 10, null, 1000)!;
+    // повредим бомбовым сплэшем вручную
+    g.build.all.get(w.s.id)!.hp = 100;
+    own.state = { ...own.state, x: 20, z: 21 };
+    const r = g.smash('o', w.s.id, 10_000);
+    expect(r!.repaired).toBe(true);
+    expect(r!.hp).toBe(125);                       // +25
+    expect(r!.inv!.wood).toBe(195);                // 200 после фундамента − 5
+    // чужой бьёт — урон
+    const raider = g.addPlayer('r', 'Рейд', 0.5, 'ток-р')!;
+    raider.state = { ...raider.state, x: 20, z: 21 };
+    const r2 = g.smash('r', w.s.id, 20_000);
+    expect(r2!.repaired).toBeUndefined();
+    expect(r2!.hp).toBe(117);                      // 125 − 8
+  });
+
+  test('дроп: предметы падают мешком, забрать может другой', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Щедрый', 0.5)!;
+    const b = g.addPlayer('b', 'Друг', 0.5)!;
+    a.inv = { wood: 50 };
+    const r = g.drop('a', 'wood', 30, 1000);
+    expect(r).not.toBeNull();
+    expect(r!.inv.wood).toBe(20);
+    expect(r!.bag.inv.wood).toBe(30);
+    b.state = { ...b.state, x: r!.bag.x, z: r!.bag.z };
+    const loot = g.loot('b', r!.bag.id);
+    expect(loot!.inv.wood).toBe(30);
+    // нельзя выбросить больше, чем есть
+    const r2 = g.drop('a', 'wood', 999, 2000)!;
+    expect(r2.bag.inv.wood).toBe(20);
+    expect(r2.inv.wood ?? 0).toBe(0);
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;
