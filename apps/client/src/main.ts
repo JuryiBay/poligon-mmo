@@ -248,8 +248,27 @@ function toast(msg: string): void {
   toastEl.style.display = 'block';
 }
 
+function updateGoals(): void {
+  const g1 = invGet(inv, 'wood') >= 100;
+  const g2 = Array.from(buildState.all.values()).some((st) => st.kind === 'foundation' && st.ownerTag === myTag);
+  const g3 = Array.from(buildState.all.values()).some((st) => st.kind === 'campfire' && st.ownerTag === myTag);
+  const panel = document.getElementById('goals') as HTMLElement;
+  if (g1 && g2 && g3) { panel.style.display = 'none'; localStorage.setItem('p7.goalsdone', '1'); return; }
+  if (localStorage.getItem('p7.goalsdone') === '1') { panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const mark = (id: string, done: boolean, txt: string) => {
+    const el = document.getElementById(id) as HTMLElement;
+    el.innerHTML = (done ? '✅ ' : '⬜ ') + txt;
+    el.style.color = done ? '#6fe07a' : 'var(--paper)';
+  };
+  mark('goal1', g1, `Собери дерево (${invGet(inv, 'wood')}/100) — руби сосны`);
+  mark('goal2', g2, 'Поставь фундамент (B → 1)');
+  mark('goal3', g3, 'Построй костёр (B → 5) до ночи');
+}
+
 function updateResHud(): void {
   checkResourceTips();
+  updateGoals();
   (document.getElementById('res-wood') as HTMLElement).textContent = String(invGet(inv, 'wood'));
   (document.getElementById('res-stone') as HTMLElement).textContent = String(invGet(inv, 'stone'));
   (document.getElementById('arrow-n') as HTMLElement).textContent = String(invGet(inv, 'arrow'));
@@ -610,9 +629,21 @@ const net = new Net({
     flash.style.opacity = '1';
     setTimeout(() => { flash.style.opacity = '0'; }, 120);
   },
-  onHitmark(damage) {
+  onHitmark(damage, head) {
     sfx.hitmark();
-    floatText(`−${damage} ⚔`);
+    if (head) { floatText(`💥 ХЕДШОТ −${damage}!`); sfx.bang(); }
+    else floatText(`−${damage} ⚔`);
+  },
+  onWound(wid, head) {
+    remotes.wound(wid, head);
+    sfx.hitmark();
+  },
+  onReconnecting() {
+    const ov = document.getElementById('reconnect') as HTMLElement;
+    ov.style.display = 'flex';
+  },
+  onReconnected() {
+    (document.getElementById('reconnect') as HTMLElement).style.display = 'none';
   },
   onDeath(by) {
     sfx.death();
@@ -1562,6 +1593,17 @@ function frame(): void {
   world.update(t, dt, serverNow, selfState?.x ?? 0, selfState?.z ?? 0, raining ? 1 : 0);
   renderer.render(world.scene, camera);
 
+  // таймер до ночи
+  if (joined) {
+    const nk = nightK(serverNow);
+    const cyc = 10 * 60 * 1000;
+    const frac = (serverNow % cyc) / cyc;
+    const toNight = frac < 0.62 ? (0.62 - frac) * cyc : 0;
+    const tEl = document.getElementById('night-timer') as HTMLElement;
+    if (nk > 0.5) { tEl.textContent = '☾ НОЧЬ — держись у костра'; tEl.style.color = '#7fb4c9'; }
+    else if (toNight > 0) { const sec = Math.ceil(toNight / 1000); tEl.textContent = `☀ до ночи ${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`; tEl.style.color = 'var(--fog)'; }
+    else tEl.textContent = '';
+  }
   infoAccum += dt;
   if (infoAccum > 0.5 && joined && selfState) {
     infoAccum = 0;

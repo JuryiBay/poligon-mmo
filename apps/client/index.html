@@ -346,6 +346,15 @@
 </div>
 <div id="tooltip" style="position:fixed;display:none;z-index:60;max-width:240px;background:#141b17;border:1px solid var(--rust);color:var(--paper);font-size:11px;line-height:1.5;padding:7px 10px;pointer-events:none;box-shadow:0 8px 30px rgba(0,0,0,.5);"></div>
 <div id="tip-banner" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 54px);left:50%;transform:translateX(-50%);display:none;z-index:55;max-width:min(430px,92vw);background:rgba(11,15,13,.92);border:1px solid var(--rust);border-left:4px solid var(--rust);color:var(--paper);font-size:13px;line-height:1.55;padding:10px 14px;box-shadow:0 10px 40px rgba(0,0,0,.6);"></div>
+<div id="reconnect" style="position:fixed;inset:0;z-index:45;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(11,15,13,.75);">
+  <div style="font-size:20px;color:var(--rust);letter-spacing:.1em;">⟳ ПЕРЕПОДКЛЮЧЕНИЕ…</div>
+  <div style="color:var(--fog);font-size:12px;">связь оборвалась, возвращаемся в игру — не закрывай</div>
+</div>
+<div id="goals" style="position:absolute;left:10px;top:calc(env(safe-area-inset-top, 0px) + 62px);display:none;background:rgba(11,15,13,.72);border-left:3px solid var(--rust);padding:8px 12px;font-size:12px;line-height:1.8;z-index:11;">
+  <div style="color:var(--rust);letter-spacing:.08em;margin-bottom:2px;">🎯 ПЕРВЫЕ ШАГИ</div>
+  <div id="goal1"></div><div id="goal2"></div><div id="goal3"></div>
+</div>
+<div id="night-timer" style="position:absolute;left:50%;top:calc(env(safe-area-inset-top, 0px) + 8px);transform:translateX(-50%);font-size:12px;color:var(--fog);background:rgba(11,15,13,.5);padding:3px 10px;z-index:11;"></div>
 <div id="toast"></div>
 
 <script type="module" src="/src/main.ts"></script>

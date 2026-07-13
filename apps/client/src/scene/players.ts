@@ -26,6 +26,10 @@ interface Avatar {
   bootL: THREE.Mesh;
   bootR: THREE.Mesh;
   gearStr: string;
+  torso: THREE.Mesh;
+  head: THREE.Mesh;
+  flash: number;
+  shield: THREE.Mesh;
 }
 
 function makeNameSprite(name: string): THREE.Sprite {
@@ -62,8 +66,10 @@ function makeAvatar(p: NetPlayer, shadows: boolean): Avatar {
   };
 
   const group = new THREE.Group();
-  group.add(box(0.46, 0.56, 0.26, bodyMat, 0, 1.08));      // корпус
-  group.add(box(0.3, 0.3, 0.3, skinMat, 0, 1.52));          // голова
+  const torso = box(0.46, 0.56, 0.26, bodyMat, 0, 1.08);   // корпус
+  group.add(torso);
+  const headMesh = box(0.3, 0.3, 0.3, skinMat, 0, 1.52);   // голова
+  group.add(headMesh);
   const hatMesh = box(0.36, 0.16, 0.36,
     new THREE.MeshStandardMaterial({ color: '#6b4f35', flatShading: true }), 0, 1.72);
   hatMesh.visible = false;                                   // ушанка — когда надета
@@ -88,9 +94,17 @@ function makeAvatar(p: NetPlayer, shadows: boolean): Avatar {
   const armR = mkLimb(0.3, 1.3, 0.62, limbMat);
 
   group.add(makeNameSprite(p.name));
+  // аура защиты новичка
+  const shield = new THREE.Mesh(
+    new THREE.SphereGeometry(1.0, 12, 10),
+    new THREE.MeshBasicMaterial({ color: '#5fc9e8', transparent: true, opacity: 0.14, depthWrite: false }));
+  shield.position.y = 1.0;
+  shield.visible = false;
+  group.add(shield);
   return {
     group, legL, legR, armL, armR, phase: 0, buffer: [], lastMoving: false,
     baseColor: color, torsoMat: bodyMat, pantsMat, hatMesh, bootL, bootR, gearStr: '',
+    torso, head: headMesh, flash: 0, shield,
   };
 }
 
@@ -127,6 +141,7 @@ export class RemotePlayers {
       let av = this.avatars.get(p.id);
       if (!av) { this.add(p); av = this.avatars.get(p.id)!; }
       av.buffer.push({ t: time, x: p.x, y: p.y, z: p.z, yaw: p.yaw, moving: p.moving });
+      av.shield.visible = !!p.prot;
       const g = p.g ?? '';
       if (g !== av.gearStr) {
         av.gearStr = g;
@@ -138,6 +153,14 @@ export class RemotePlayers {
       }
       if (av.buffer.length > 40) av.buffer.splice(0, av.buffer.length - 40);
     }
+  }
+
+  /** Вспышка урона + флинч на конкретном игроке. */
+  wound(id: string, head: boolean): void {
+    const av = this.avatars.get(id);
+    if (!av) return;
+    av.flash = head ? 0.5 : 0.32;
+    av.group.position.y -= 0.04; // микро-присед от удара
   }
 
   /** renderTime — серверное время минус задержка интерполяции. */
@@ -175,6 +198,16 @@ export class RemotePlayers {
       av.legR.rotation.x += (-target - av.legR.rotation.x) * Math.min(1, dt * 14);
       av.armL.rotation.x += (-target * 0.7 - av.armL.rotation.x) * Math.min(1, dt * 14);
       av.armR.rotation.x += (target * 0.7 - av.armR.rotation.x) * Math.min(1, dt * 14);
+
+      // вспышка урона: красим корпус+голову, гаснет
+      if (av.flash > 0) {
+        av.flash = Math.max(0, av.flash - dt);
+        const k = av.flash > 0.25 ? 1 : av.flash / 0.25;
+        (av.torso.material as THREE.MeshStandardMaterial).emissive.setRGB(k, 0, 0);
+        (av.head.material as THREE.MeshStandardMaterial).emissive.setRGB(k * 0.6, 0, 0);
+      }
+      // пульс щита
+      if (av.shield.visible) av.shield.scale.setScalar(1 + Math.sin(renderTime * 0.004) * 0.05);
 
       // отстающие в буфере — чистим прошлое
       while (buf.length > 2 && buf[1].t < renderTime - 1000) buf.shift();

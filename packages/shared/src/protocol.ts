@@ -23,6 +23,7 @@ export interface NetPlayer {
   yaw: number;
   grounded: boolean; // нужно себе для реконсиляции предсказания
   moving: boolean;
+  prot?: boolean; // grace-защита новичка
   g?: string; // одежда: буквы h(шапка) j(ватник) p(штаны) b(сапоги)
 }
 
@@ -94,7 +95,8 @@ export type ServerMsg =
   | { t: 'fishmiss' }
   | { t: 'top'; rows: Array<{ name: string; kills: number }> }
   | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }
-  | { t: 'hitmark'; damage: number }
+  | { t: 'hitmark'; damage: number; head?: boolean }
+  | { t: 'wound'; id: string; head: boolean }
   | { t: 'death'; by: string }
   | { t: 'respawn'; x: number; y: number; z: number; hp: number }
   | { t: 'kill'; killer: string; victim: string }

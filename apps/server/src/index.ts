@@ -66,9 +66,11 @@ function send(ws: WebSocket, msg: ServerMsg): void {
 }
 
 /** Общая обработка урона по игроку (удар/стрела): рассылка hp/смерти/мешка. */
-function handleDamageOutcome(attackerId: string, res: import('./game.js').DamageOutcome, damage = 0): void {
+function handleDamageOutcome(attackerId: string, res: import('./game.js').DamageOutcome, damage = 0, head = false): void {
   const attackerWs = sockets.get(attackerId);
-  if (attackerWs) send(attackerWs, { t: 'hitmark', damage: damage || 25 });
+  if (attackerWs) send(attackerWs, { t: 'hitmark', damage: damage || 25, head });
+  // всем — вспышка/флинч на аватаре жертвы (только игроки, не звери)
+  if (!res.victimId.startsWith('animal:')) broadcast({ t: 'wound', id: res.victimId, head });
   const victimWs = sockets.get(res.victimId);
   if (victimWs) send(victimWs, { t: 'hp', hp: res.hp });
   if (res.died) {
@@ -124,16 +126,29 @@ wss.on('connection', (ws) => {
       }
       token = typeof msg.token === 'string' && msg.token.length <= 64 ? msg.token : undefined;
       const team = typeof msg.team === 'string' ? msg.team.slice(0, 24) : undefined;
-      // запрет двойного входа под одним токеном (антидюп): выкидываем старую сессию
-      const existing = game.activePlayerByToken(token);
-      if (existing) {
-        const oldWs = sockets.get(existing.id);
-        if (oldWs) { send(oldWs, { t: 'error', message: 'Вход с другого устройства' }); oldWs.close(); }
-        game.removePlayer(existing.id);
-        sockets.delete(existing.id);
-        broadcast({ t: 'left', id: existing.id });
+      // реконнект: если сессия с этим токеном оборвалась — восстанавливаем состояние
+      const prev = game.activePlayerByToken(token);
+      let resumeState: import('./game.js').GamePlayer | null = null;
+      if (prev) {
+        resumeState = prev.disconnected ? prev : null; // оборванная → resume; активная → кик (антидюп)
+        const oldWs = sockets.get(prev.id);
+        if (oldWs && !prev.disconnected) { send(oldWs, { t: 'error', message: 'Вход с другого устройства' }); oldWs.close(); }
+        game.removePlayer(prev.id);
+        sockets.delete(prev.id);
+        broadcast({ t: 'left', id: prev.id });
       }
       const player = game.addPlayer(id, sanitizeName(msg.name), Math.random(), token, team);
+      if (player && resumeState) {
+        // бесшовный возврат: та же позиция/hp/виталы/шмот/оружие/убийства
+        player.state = resumeState.state;
+        player.hp = resumeState.hp;
+        player.vitals = resumeState.vitals;
+        player.gear = resumeState.gear;
+        player.tool = resumeState.tool;
+        player.inv = resumeState.inv;
+        player.kills = resumeState.kills;
+        player.protUntil = resumeState.protUntil;
+      }
       if (!player) {
         send(ws, { t: 'error', message: 'Сервер полон' });
         ws.close();
@@ -176,7 +191,7 @@ wss.on('connection', (ws) => {
           fx: res.from.x, fy: res.from.y, fz: res.from.z,
           tx: res.to.x, ty: res.to.y, tz: res.to.z,
         });
-        if (res.outcome) handleDamageOutcome(id, res.outcome, 40);
+        if (res.outcome) handleDamageOutcome(id, res.outcome, res.head ? 80 : 40, res.head);
       }
     } else if (msg.t === 'throw' && joined) {
       const res = game.throwSpear(id, Date.now());
@@ -308,10 +323,10 @@ wss.on('connection', (ws) => {
     if (joined) {
       const p = game.players.get(id);
       if (p) persist(token, p.inv);
-      game.removePlayer(id);
+      // держим сессию для реконнекта (сметётся через RECONNECT_TTL, если не вернётся)
+      game.markDisconnected(id, Date.now());
       sockets.delete(id);
-      broadcast({ t: 'left', id });
-      app.log.info({ id }, 'игрок вышел');
+      app.log.info({ id }, 'связь оборвана — жду реконнект');
     }
   });
   ws.on('error', (err) => app.log.warn({ err }, 'ws error'));
@@ -326,6 +341,11 @@ setInterval(() => {
   const dt = Number(now - lastTick) / 1e9;
   lastTick = now;
   game.tick(dt);
+
+  // подчистка не вернувшихся после обрыва связи
+  for (const goneId of game.sweepDisconnected(Date.now())) {
+    broadcast({ t: 'left', id: goneId });
+  }
 
   for (const nodeId of game.tickRespawns(Date.now())) {
     broadcast({ t: 'nodeUp', id: nodeId });

@@ -202,6 +202,7 @@ describe('Game', () => {
     const a = g.addPlayer('a', 'Атакер', 0.5)!;
     const v = g.addPlayer('v', 'Жертва', 0.5)!;
     // жертва в 1.5 м строго на север, атакер смотрит на север (yaw=0 → -Z)
+    a.protUntil = 0; v.protUntil = 0;
     a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
     v.state = { ...v.state, x: 0, z: -1.5, y: a.state.y };
     const r1 = g.melee('a', 10_000);
@@ -225,6 +226,7 @@ describe('Game', () => {
     const a = g.addPlayer('a', 'Атакер', 0.5)!;
     const v = g.addPlayer('v', 'Жертва', 0.5)!;
     v.inv = { wood: 120, stone: 30 };
+    a.protUntil = 0; v.protUntil = 0;
     a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
     let t = 10_000;
     let last: ReturnType<Game['melee']> = null;
@@ -256,6 +258,7 @@ describe('Game', () => {
     const a = g.addPlayer('a', 'А', 0.5)!;
     const v = g.addPlayer('v', 'Ж', 0.5)!;
     v.inv = { wood: 10, stone: 0 };
+    a.protUntil = 0; v.protUntil = 0;
     a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
     let t = 10_000;
     for (let i = 0; i < 4; i++) {
@@ -293,6 +296,7 @@ describe('Game', () => {
     const v = g.addPlayer('v', 'Ж', 0.5)!;
     a.inv = { spear: 1 };
     g.setTool('a', 'spear');
+    a.protUntil = 0; v.protUntil = 0;
     a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
     v.state = { ...v.state, x: 0, z: -2.9, y: a.state.y }; // топором не достать (2.4), копьём — да (3.1)
     const r = g.melee('a', 10_000);
@@ -306,7 +310,8 @@ describe('Game', () => {
     const v = g.addPlayer('v', 'Мишень', 0.5)!;
     a.inv = { bow: 1, arrow: 2 };
     g.setTool('a', 'bow');
-    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
+    a.protUntil = 0; v.protUntil = 0;
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: Math.atan2(-0.5, 20), y: 1 };
     v.state = { ...v.state, x: 0.3, z: -20, y: 1 }; // почти по лучу, 20 м
     const r1 = g.shoot('a', 10_000);
     expect(r1).not.toBeNull();
@@ -494,7 +499,8 @@ describe('Game', () => {
     const v = g.addPlayer('v', 'Мишень', 0.5)!;
     a.inv = { revolver: 1, bullet: 1 };
     g.setTool('a', 'revolver');
-    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
+    a.protUntil = 0; v.protUntil = 0;
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: Math.atan2(-0.5, 30), y: 1 };
     v.state = { ...v.state, x: 0.2, z: -30, y: 1 };
     const r = g.shoot('a', 10_000);
     expect(r).not.toBeNull();
@@ -676,6 +682,7 @@ describe('Game', () => {
     expect(a.tag).toBe(b.tag);
     expect(a.tag).not.toBe(enemy.tag);
     // свои не бьются, враг — да
+    a.protUntil = 0; b.protUntil = 0; enemy.protUntil = 0;
     a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
     b.state = { ...b.state, x: 0, z: -1.5, y: a.state.y };
     expect(g.melee('a', 10_000)).toBeNull(); // напарник не ранен
@@ -747,6 +754,7 @@ describe('Game', () => {
     const v = g.addPlayer('v', 'Цель', 0.5, 'ток-ц')!;
     a.inv = { spear: 1 };
     g.setTool('a', 'spear');
+    a.protUntil = 0; v.protUntil = 0;
     a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
     v.state = { ...v.state, x: 0.3, z: -12, y: 1 };
     const r = g.throwSpear('a', 10_000);
@@ -815,6 +823,60 @@ describe('Game', () => {
     expect(g.place('a', 'wall', 10, 10, 'h', 3000)).toBeNull(); // сквозь игрока — отказ
     victim.state = { ...victim.state, x: 60, z: 60 };
     expect(g.place('a', 'wall', 10, 10, 'h', 3100)).not.toBeNull(); // отошёл — можно
+  });
+
+  test('grace: новичок не получает PvP-урона первые 60с, атака снимает свою защиту', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Задира', 0.5, 'ток-а')!;
+    const v = g.addPlayer('v', 'Новичок', 0.5, 'ток-в')!;
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    v.state = { ...v.state, x: 0, z: -1.5, y: a.state.y };
+    // жертва под защитой — урона нет
+    const r1 = g.melee('a', a.protUntil - 1000);
+    expect(r1).toBeNull();
+    expect(v.hp).toBe(100);
+    // атакер снял свою защиту, ударив
+    expect(a.protUntil).toBe(0);
+    // защита кончилась → урон проходит
+    const r2 = g.melee('a', v.protUntil + 1000);
+    expect(r2).not.toBeNull();
+    expect(v.hp).toBeLessThan(100);
+  });
+
+  test('хедшот: попадание в голову из лука даёт ×2 урона', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Снайпер', 0.5, 'ток-а')!;
+    const v = g.addPlayer('v', 'Мишень', 0.5, 'ток-в')!;
+    a.inv = { bow: 1, arrow: 5 };
+    g.setTool('a', 'bow');
+    a.protUntil = 0; v.protUntil = 0; // без grace для чистоты
+    // целимся в голову: жертва в 10м, поднимаем прицел на высоту головы (v.y+1.55 от a.y+1.5)
+    a.state = { ...a.state, x: 0, z: 0, y: 1 };
+    v.state = { ...v.state, x: 0, z: -10, y: 1 };
+    // pitch так, чтобы луч прошёл через голову (1+1.55=2.55) с высоты 1+1.5=2.5 на 10м → почти прямо
+    a.state = { ...a.state, yaw: 0, pitch: Math.atan2(0.05, 10) };
+    const r = g.shoot('a', 10_000);
+    expect(r).not.toBeNull();
+    expect(r!.head).toBe(true);
+    expect(r!.outcome!.hp).toBe(20); // 100 − 40×2
+  });
+
+  test('реконнект: оборванная сессия восстанавливается по токену с тем же состоянием', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Связист', 0.5, 'ток-р')!;
+    p.state = { ...p.state, x: 111, z: 222 };
+    p.hp = 47;
+    p.inv = { wood: 88 };
+    p.kills = 5;
+    // обрыв
+    g.markDisconnected('a', 1000);
+    expect(g.disconnectedByToken('ток-р')).toBeDefined();
+    expect(g.activePlayerByToken('ток-р')).toBeDefined();
+    // не сметается раньше TTL
+    expect(g.sweepDisconnected(1000 + 40_000)).toHaveLength(0);
+    // сметается после TTL
+    expect(g.sweepDisconnected(1000 + 50_000)).toContain('a');
+    expect(g.disconnectedByToken('ток-р')).toBeUndefined();
   });
 
   test('инвентарь переживает релог по гостевому токену', () => {

@@ -55,7 +55,13 @@ export interface GamePlayer {
   lastConsumeAt: number;
   lastFishAt: number;
   kills: number;
+  protUntil: number;       // grace-период: до этого времени PvP-урон не проходит
+  disconnected: boolean;   // ждём реконнекта
+  disconnectedAt: number;
 }
+
+export const GRACE_MS = 60_000;       // защита новичка/после респавна, мс
+export const RECONNECT_TTL_MS = 45_000; // держим сессию при обрыве связи
 
 interface AnimalState {
   id: number;
@@ -168,6 +174,9 @@ export class Game {
       lastConsumeAt: 0,
       lastFishAt: 0,
       kills: 0,
+      protUntil: Date.now() + GRACE_MS,
+      disconnected: false,
+      disconnectedAt: 0,
     };
     this.players.set(id, player);
     return player;
@@ -175,6 +184,33 @@ export class Game {
 
   removePlayer(id: string): void {
     this.players.delete(id);
+  }
+
+  /** Пометить сессию оборванной — держим её RECONNECT_TTL_MS для реконнекта. */
+  markDisconnected(id: string, now: number): void {
+    const p = this.players.get(id);
+    if (p) { p.disconnected = true; p.disconnectedAt = now; p.queue = []; }
+  }
+
+  /** Найти оборванную сессию по токену (для бесшовного возврата). */
+  disconnectedByToken(token: string | undefined): GamePlayer | undefined {
+    if (!token) return undefined;
+    for (const p of this.players.values()) {
+      if (p.disconnected && p.token === token) return p;
+    }
+    return undefined;
+  }
+
+  /** Удалить сессии, не вернувшиеся за TTL. Возвращает id для broadcast left. */
+  sweepDisconnected(now: number): string[] {
+    const gone: string[] = [];
+    for (const [id, p] of this.players) {
+      if (p.disconnected && now - p.disconnectedAt > RECONNECT_TTL_MS) {
+        this.players.delete(id);
+        gone.push(id);
+      }
+    }
+    return gone;
   }
 
   /** Принять пачку команд от клиента (уже провалидированных по одной). */
@@ -310,9 +346,17 @@ export class Game {
       : (() => { const s2 = findSpawn(Math.random()); return { x: s2.x, y: s2.y, z: s2.z, yaw: Math.atan2(s2.x, s2.z) }; })();
     victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: sp.yaw, pitch: 0, grounded: true };
     victim.hp = PLAYER_MAX_HP;
+    victim.protUntil = now + GRACE_MS; // защита после респавна
     victim.queue = [];
     victim.dtBudget = 0;
     return { victimId: victim.id, victimName: victim.name, hp: 0, died: true, bag, respawn: victim.state };
+  }
+
+  /** PvP-урон с учётом grace-периода. null = защищён (урона нет). Атака снимает свою защиту. */
+  private pvpDamage(attacker: GamePlayer, victim: GamePlayer, damage: number, now: number): DamageOutcome | null {
+    attacker.protUntil = 0; // напал — потерял защиту новичка
+    if (victim.protUntil > now) return null; // жертва под защитой
+    return this.applyDamage(victim, damage, now);
   }
 
   /**
@@ -349,7 +393,7 @@ export class Game {
         hp: 0, died: r.died, bag: r.bag, respawn: null,
       };
     }
-    return this.applyDamage(victim, stats.damage, now);
+    return this.pvpDamage(a, victim, stats.damage, now);
   }
 
   /**
@@ -357,7 +401,7 @@ export class Game {
    * Возвращает null если стрелять нечем; outcome null = промах.
    */
   shoot(shooterId: string, now: number):
-    | { outcome: DamageOutcome | null; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } }
+    | { outcome: DamageOutcome | null; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; head: boolean }
     | null {
     const a = this.players.get(shooterId);
     if (!a) return null;
@@ -391,6 +435,15 @@ export class Game {
       if (Math.sqrt(px * px + py * py + pz * pz) > hitR) return null;
       return t;
     };
+    // хедшот: попадание близко к голове (y+1.55) даёт ×2
+    let head = false;
+    const headTest = (tx: number, tz: number, ty: number): boolean => {
+      const cx = tx - from.x, cy = ty - from.y, cz = tz - from.z;
+      const t = cx * dir.x + cy * dir.y + cz * dir.z;
+      if (t < 0.5 || t > maxDist) return false;
+      const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
+      return Math.sqrt(px * px + py * py + pz * pz) < 0.32;
+    };
     for (const p of this.players.values()) {
       if (p.id === shooterId) continue;
       if (a.tag && p.tag === a.tag) continue; // своих не подстрелишь
@@ -408,12 +461,14 @@ export class Game {
         ? { x: animalHit.x, y: animalHit.y + 0.6, z: animalHit.z }
         : { x: from.x + dir.x * maxDist, y: from.y + dir.y * maxDist, z: from.z + dir.z * maxDist };
     let outcome: DamageOutcome | null = null;
-    if (victim) outcome = this.applyDamage(victim, dmg, now);
-    else if (animalHit) {
+    if (victim) {
+      head = headTest(victim.state.x, victim.state.z, victim.state.y + 1.55);
+      outcome = this.pvpDamage(a, victim, dmg * (head ? 2 : 1), now);
+    } else if (animalHit) {
       const r = this.damageAnimal(animalHit.id, dmg, now);
       if (r) outcome = { victimId: `animal:${animalHit.id}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
     }
-    return { outcome, from, to };
+    return { outcome, from, to, head };
   }
 
   /** Метнуть копьё: летит по взгляду, падает мешком в точке (можно подобрать). */
@@ -459,7 +514,7 @@ export class Game {
     const lz = from.z + dir.z * bestT;
     const ly = Math.max(groundAt(lx, lz, this.build.colliders()), 0.35);
     let outcome: DamageOutcome | null = null;
-    if (victim) outcome = this.applyDamage(victim, SPEAR_THROW_DMG, now);
+    if (victim) outcome = this.pvpDamage(a, victim, SPEAR_THROW_DMG, now);
     else if (animalHit !== null) {
       const r = this.damageAnimal(animalHit, SPEAR_THROW_DMG, now);
       if (r) outcome = { victimId: `animal:${animalHit}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
@@ -1015,6 +1070,7 @@ export class Game {
   }
 
   snapshotPlayers(): NetPlayer[] {
+    const nowMs = Date.now();
     const out: NetPlayer[] = [];
     for (const p of this.players.values()) {
       out.push({
@@ -1028,6 +1084,7 @@ export class Game {
         yaw: round3(p.state.yaw),
         grounded: p.state.grounded,
         moving: p.moving,
+        prot: p.protUntil > nowMs,
         g: (p.gear.head ? 'h' : '') + (p.gear.body ? 'j' : '') + (p.gear.legs ? 'p' : '') + (p.gear.feet ? 'b' : ''),
       });
     }

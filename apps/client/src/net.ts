@@ -18,7 +18,10 @@ export interface NetEvents {
   onStructHp(id: number, hp: number, max: number): void;
   onStructGone(id: number): void;
   onHp(hp: number): void;
-  onHitmark(damage: number): void;
+  onHitmark(damage: number, head: boolean): void;
+  onWound(id: string, head: boolean): void;
+  onReconnecting(): void;
+  onReconnected(): void;
   onDeath(by: string): void;
   onRespawn(x: number, y: number, z: number, hp: number): void;
   onKill(killer: string, victim: string): void;
@@ -41,10 +44,15 @@ export class Net {
   private ws: WebSocket | null = null;
   private timeOffset = 0; // serverTime - clientTime
   ping = 0;
+  private creds: { name: string; token?: string; team?: string } | null = null;
+  private reconnectTries = 0;
+  private intentionalClose = false;
+  private everWelcomed = false;
 
   constructor(private events: NetEvents) {}
 
   connect(name: string, token?: string, team?: string): void {
+    this.creds = { name, token, team };
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws.onopen = () => {
@@ -56,6 +64,9 @@ export class Net {
       try { msg = JSON.parse(String(ev.data)) as ServerMsg; } catch { return; }
       switch (msg.t) {
         case 'welcome':
+          this.reconnectTries = 0;
+          if (this.everWelcomed) this.events.onReconnected();
+          this.everWelcomed = true;
           this.timeOffset = msg.time - Date.now();
           this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp, msg.vitals);
           break;
@@ -70,7 +81,8 @@ export class Net {
         case 'structHp': this.events.onStructHp(msg.id, msg.hp, msg.max); break;
         case 'structGone': this.events.onStructGone(msg.id); break;
         case 'hp': this.events.onHp(msg.hp); break;
-        case 'hitmark': this.events.onHitmark(msg.damage); break;
+        case 'hitmark': this.events.onHitmark(msg.damage, !!msg.head); break;
+        case 'wound': this.events.onWound(msg.id, msg.head); break;
         case 'death': this.events.onDeath(msg.by); break;
         case 'respawn': this.events.onRespawn(msg.x, msg.y, msg.z, msg.hp); break;
         case 'kill': this.events.onKill(msg.killer, msg.victim); break;
@@ -93,7 +105,15 @@ export class Net {
         case 'error': this.events.onError(msg.message); break;
       }
     };
-    this.ws.onclose = () => this.events.onClose();
+    this.ws.onclose = () => {
+      if (this.intentionalClose || !this.creds) { this.events.onClose(); return; }
+      if (this.reconnectTries >= 20) { this.events.onClose(); return; }
+      this.reconnectTries++;
+      this.events.onReconnecting();
+      setTimeout(() => {
+        if (this.creds) this.connect(this.creds.name, this.creds.token, this.creds.team);
+      }, 1500);
+    };
   }
 
   private pingLoop(): void {
