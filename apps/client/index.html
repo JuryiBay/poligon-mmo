@@ -183,7 +183,7 @@
   </div>
   <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 180px);width:46px;height:46px;">💬</button>
   <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐 СТРОЙКА [B]</button>
-  <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);transform:translateX(-50%);display:none;gap:6px;">
+  <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);transform:translateX(-50%);gap:6px;">
     <button class="piece" data-kind="foundation" style="pointer-events:auto;">⬛ Фундамент<br><span>100 🪵</span></button>
     <button class="piece" data-kind="wall">🧱 Стена<br><span>50 🪵</span></button>
     <button class="piece" data-kind="doorway">🚪 Проём<br><span>50 🪵</span></button>
@@ -223,7 +223,9 @@
     .craft-item.can:hover { border-color: var(--rust); }
   </style>
   <style>
-    #build-bar .piece, .hslot, .craft-item, #craft-close { pointer-events: auto !important; }
+    #build-bar { display: none; }
+  #build-bar.on { display: flex !important; }
+  #build-bar .piece, .hslot, .craft-item, #craft-close { pointer-events: auto !important; }
   #build-bar .piece {
       pointer-events: auto; font: inherit; font-size: 11px; line-height: 1.4;
       color: var(--paper); background: rgba(11,15,13,.7); border: 1px solid #35443a;
