@@ -1,13 +1,14 @@
 // ПОЛИГОН-7 — клиент: предсказание себя, интерполяция чужих, HUD.
 import * as THREE from 'three';
 import {
-  simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS,
-  type PlayerState, type InputCmd, type NetPlayer,
+  simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
+  type PlayerState, type InputCmd, type NetPlayer, type Inventory,
 } from '@p7/shared';
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
 import { Controller } from './input.js';
 import { Net } from './net.js';
+import { initAudio, sfx } from './sound.js';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const infoEl = document.getElementById('info') as HTMLElement;
@@ -30,6 +31,28 @@ const world = new World(shadows);
 const remotes = new RemotePlayers(world.scene, shadows);
 const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 400);
 camera.rotation.order = 'YXZ';
+world.scene.add(camera);
+
+// топор от первого лица
+const axe = (() => {
+  const g = new THREE.Group();
+  const handle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.045, 0.5, 0.045),
+    new THREE.MeshStandardMaterial({ color: '#6d5233', flatShading: true }));
+  handle.position.y = -0.1;
+  g.add(handle);
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.09, 0.05),
+    new THREE.MeshStandardMaterial({ color: '#8a8f88', flatShading: true, metalness: 0.5, roughness: 0.5 }));
+  head.position.set(0.06, 0.14, 0);
+  g.add(head);
+  g.position.set(0.34, -0.3, -0.55);
+  g.rotation.set(-0.25, 0.15, -0.12);
+  g.visible = false;
+  camera.add(g);
+  return g;
+})();
+let swingT = 1; // 1 = удар завершён
 
 let selfId = '';
 let selfState: PlayerState | null = null;
@@ -38,14 +61,49 @@ let seq = 0;
 let pending: InputCmd[] = [];
 let outbox: InputCmd[] = [];
 let lastSend = 0;
+let lastSwing = 0;
+let kick = 0;          // отдача удара в камере
+let bobPhase = 0;      // фаза шага
+let inv: Inventory = { wood: 0, stone: 0 };
+const depleted = new Set<number>();
 
 function toast(msg: string): void {
   toastEl.textContent = msg;
   toastEl.style.display = 'block';
 }
 
+function updateResHud(): void {
+  (document.getElementById('res-wood') as HTMLElement).textContent = String(inv.wood);
+  (document.getElementById('res-stone') as HTMLElement).textContent = String(inv.stone);
+}
+
+function floatText(text: string): void {
+  const el = document.createElement('div');
+  el.className = 'floater';
+  el.textContent = text;
+  document.getElementById('hud')!.appendChild(el);
+  setTimeout(() => el.remove(), 950);
+}
+
+/** Ближайшая живая нода в радиусе удара и в конусе взгляда. */
+function pickTarget(): number | null {
+  if (!selfState) return null;
+  const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
+  let best = -1, bestDot = 0.55;
+  for (let id = 0; id < world.placements.length; id++) {
+    if (depleted.has(id)) continue;
+    const pl = world.placements[id];
+    const dx = pl.x - selfState.x, dz = pl.z - selfState.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > HARVEST_RANGE || dist < 0.01) continue;
+    const dot = (dx / dist) * fx + (dz / dist) * fz;
+    if (dot > bestDot) { bestDot = dot; best = id; }
+  }
+  return best >= 0 ? best : null;
+}
+
 const net = new Net({
-  onWelcome(id, players) {
+  onWelcome(id, players, _time, depletedIds, myInv) {
     selfId = id;
     for (const p of players) {
       if (p.id === id) {
@@ -57,6 +115,12 @@ const net = new Net({
         remotes.add(p);
       }
     }
+    for (const nid of depletedIds) {
+      depleted.add(nid);
+      world.depleteNode(nid, true);
+    }
+    inv = myInv;
+    updateResHud();
     joined = true;
     startEl.style.display = 'none';
   },
@@ -75,15 +139,45 @@ const net = new Net({
     for (const c of pending) st = simStep(st, c);
     selfState = st;
   },
+  onInv(newInv, gained) {
+    inv = newInv;
+    updateResHud();
+    if (gained) floatText(`+${gained.amount} ${gained.res === 'wood' ? '🪵' : '🪨'}`);
+  },
+  onNodeDep(id) {
+    depleted.add(id);
+    world.depleteNode(id);
+    sfx.fall();
+  },
+  onNodeUp(id) {
+    depleted.delete(id);
+    world.respawnNode(id);
+  },
   onError(message) { toast(`⚠ ${message}`); },
   onClose() { if (joined) toast('Связь с полигоном потеряна.\nОбнови страницу.'); },
 });
 
+// Telegram Mini App: разворачиваемся и подставляем имя из аккаунта
+interface TgWebApp {
+  ready(): void;
+  expand(): void;
+  initDataUnsafe?: { user?: { first_name?: string; username?: string } };
+}
+const tg = (window as unknown as { Telegram?: { WebApp?: TgWebApp } }).Telegram?.WebApp;
+if (tg) {
+  tg.ready();
+  tg.expand();
+}
+
 // стартовый экран
-nameEl.value = localStorage.getItem('p7.name') ?? '';
+nameEl.value = localStorage.getItem('p7.name')
+  ?? tg?.initDataUnsafe?.user?.username
+  ?? tg?.initDataUnsafe?.user?.first_name
+  ?? '';
 document.getElementById('play')!.addEventListener('click', () => {
   const name = nameEl.value.trim() || `Гражданин-${Math.floor(Math.random() * 900 + 100)}`;
   localStorage.setItem('p7.name', name);
+  initAudio();
   net.connect(name);
 });
 nameEl.addEventListener('keydown', (e) => {
@@ -111,6 +205,7 @@ function frame(): void {
 
   if (joined && selfState) {
     const inp = controller.sample();
+    if (inp.jump && selfState.grounded) sfx.jump();
     const cmd: InputCmd = {
       seq: ++seq,
       mx: inp.mx, my: inp.my,
@@ -130,13 +225,43 @@ function frame(): void {
       lastSend = now;
     }
 
-    camera.position.set(selfState.x, selfState.y + EYE_HEIGHT, selfState.z);
+    // удар: локальный отклик мгновенно, правда — за сервером
+    if (controller.attackHeld && now - lastSwing >= HARVEST_COOLDOWN_MS + 50) {
+      lastSwing = now;
+      kick = -0.055;
+      swingT = 0;
+      const target = pickTarget();
+      if (target !== null) {
+        world.shakeNode(target);
+        net.sendHit(target);
+        if (world.placements[target].kind === 'rock') sfx.hitStone();
+        else sfx.hitWood();
+      } else {
+        sfx.swing();
+      }
+    }
+    kick *= Math.exp(-dt * 9);
+
+    // покачивание камеры при ходьбе
+    const movingNow = (Math.abs(inp.mx) > 0.05 || Math.abs(inp.my) > 0.05) && selfState.grounded;
+    if (movingNow) bobPhase += dt * (inp.run ? 13 : 9);
+    const bob = movingNow ? Math.sin(bobPhase) * (inp.run ? 0.05 : 0.03) : 0;
+
+    camera.position.set(selfState.x, selfState.y + EYE_HEIGHT + bob, selfState.z);
     camera.rotation.y = controller.yaw;
-    camera.rotation.x = controller.pitch;
+    camera.rotation.x = controller.pitch + kick;
+
+    // анимация топора: замах-удар 0.28 c + лёгкое покачивание при ходьбе
+    axe.visible = true;
+    swingT = Math.min(swingT + dt / 0.28, 1);
+    const sw = Math.sin(swingT * Math.PI);
+    axe.rotation.x = -0.25 - sw * 1.15;
+    axe.position.y = -0.3 - sw * 0.1 + bob * 0.4;
+    axe.position.x = 0.34 + (movingNow ? Math.sin(bobPhase * 0.5) * 0.012 : 0);
   }
 
   remotes.update(serverNow - INTERP_DELAY_MS, dt);
-  world.update(t, serverNow);
+  world.update(t, dt, serverNow);
   renderer.render(world.scene, camera);
 
   infoAccum += dt;
@@ -161,6 +286,10 @@ declare global {
       join(name: string): void;
       look(yaw: number, pitch: number): void;
       remotes(): Array<{ id: string; x: number; y: number; z: number }>;
+      inv(): Inventory;
+      nodes(): Array<{ id: number; x: number; z: number; kind: string; depleted: boolean }>;
+      attack(on: boolean): void;
+      forceNight(k: number | null): void;
     };
   }
 }
@@ -178,4 +307,10 @@ window.__dbg = {
     controller.pitch = pitch;
   },
   remotes: () => remotes.positions(),
+  inv: () => inv,
+  nodes: () => world.placements.map((p, id) => ({
+    id, x: p.x, z: p.z, kind: p.kind, depleted: depleted.has(id),
+  })),
+  attack: (on: boolean) => { controller.attackHeld = on; },
+  forceNight: (k: number | null) => { world.forcedNight = k; },
 };

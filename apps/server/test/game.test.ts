@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { WALK_SPEED, RUN_SPEED, type InputCmd } from '@p7/shared';
+import {
+  WALK_SPEED, RUN_SPEED, nodeMaxHp, NODE_RESPAWN_MS, HARVEST_COOLDOWN_MS,
+  type InputCmd,
+} from '@p7/shared';
 import { Game } from '../src/game.js';
 
 const cmd = (seq: number, over: Partial<InputCmd> = {}): InputCmd => ({
@@ -83,6 +86,70 @@ describe('Game', () => {
     expect(g.players.get('a')!.lastSeq).toBe(2);
     g.removePlayer('a');
     expect(g.snapshotPlayers()).toHaveLength(0);
+  });
+
+  test('добыча: удар в радиусе даёт ресурс, вне радиуса — нет', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Д', 0.5)!;
+    const nodeId = 0;
+    const node = g.placements[nodeId];
+    // телепортируем игрока к ноде (тестовый приём — напрямую в state)
+    p.state = { ...p.state, x: node.x + 1, z: node.z + 1 };
+    const res = g.hit('a', nodeId, 10_000);
+    expect(res).not.toBeNull();
+    expect(res!.gained.amount).toBeGreaterThan(0);
+    const key = res!.gained.res as 'wood' | 'stone';
+    expect(res!.inv[key]).toBe(res!.gained.amount);
+
+    // далёкая нода — отказ
+    const far = g.placements.findIndex((pl) =>
+      Math.hypot(pl.x - p.state.x, pl.z - p.state.z) > 10);
+    expect(g.hit('a', far, 20_000)).toBeNull();
+  });
+
+  test('добыча: кулдаун между ударами', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'К', 0.5)!;
+    const node = g.placements[0];
+    p.state = { ...p.state, x: node.x + 1, z: node.z + 1 };
+    expect(g.hit('a', 0, 10_000)).not.toBeNull();
+    expect(g.hit('a', 0, 10_000 + HARVEST_COOLDOWN_MS - 50)).toBeNull();
+    expect(g.hit('a', 0, 10_000 + HARVEST_COOLDOWN_MS + 50)).not.toBeNull();
+  });
+
+  test('добыча: нода истощается и возрождается', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'И', 0.5)!;
+    const node = g.placements[0];
+    p.state = { ...p.state, x: node.x + 1, z: node.z + 1 };
+    const hp = nodeMaxHp(node.kind);
+    let t = 10_000;
+    let lastDepleted = false;
+    for (let i = 0; i < hp; i++) {
+      const r = g.hit('a', 0, t);
+      expect(r).not.toBeNull();
+      lastDepleted = r!.depleted;
+      t += HARVEST_COOLDOWN_MS + 10;
+    }
+    expect(lastDepleted).toBe(true);
+    expect(g.depletedNodeIds()).toContain(0);
+    // бить истощённую нельзя
+    expect(g.hit('a', 0, t)).toBeNull();
+    // до срока не возрождается, после — да
+    expect(g.tickRespawns(t)).toHaveLength(0);
+    const up = g.tickRespawns(t + NODE_RESPAWN_MS + 1000);
+    expect(up).toContain(0);
+    expect(g.hit('a', 0, t + NODE_RESPAWN_MS + 2000)).not.toBeNull();
+  });
+
+  test('добыча: мусорные nodeId отклоняются', () => {
+    const g = new Game();
+    g.addPlayer('a', 'М', 0.5);
+    expect(g.hit('a', -1, 1000)).toBeNull();
+    expect(g.hit('a', 99999, 1000)).toBeNull();
+    expect(g.hit('a', 1.5, 1000)).toBeNull();
+    expect(g.hit('a', 'x' as unknown, 1000)).toBeNull();
+    expect(g.hit('нет-такого', 0, 1000)).toBeNull();
   });
 
   test('скорость ходьбы за секунду близка к WALK_SPEED', () => {

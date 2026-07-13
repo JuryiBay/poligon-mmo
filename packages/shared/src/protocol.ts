@@ -21,16 +21,25 @@ export interface NetPlayer {
   moving: boolean;
 }
 
+export interface Inventory {
+  wood: number;
+  stone: number;
+}
+
 export type ClientMsg =
   | { t: 'join'; v: number; name: string }
   | { t: 'input'; cmds: InputCmd[] }
+  | { t: 'hit'; nodeId: number }
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; time: number; players: NetPlayer[] }
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
   | { t: 'snap'; time: number; last: number; players: NetPlayer[] }
+  | { t: 'inv'; inv: Inventory; gained?: { res: string; amount: number } }
+  | { t: 'nodeDep'; id: number }
+  | { t: 'nodeUp'; id: number }
   | { t: 'pong'; ts: number; time: number }
   | { t: 'error'; message: string };
 

@@ -6,7 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0b0f0d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0f0d'/%3E%3Ctext x='16' y='24' font-size='22' font-family='monospace' font-weight='700' fill='%23e0622d' text-anchor='middle'%3E7%3C/text%3E%3C/svg%3E">
 <title>ПОЛИГОН-7</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root { --rust: #e0622d; --paper: #e8e4d8; --fog: #9db3a4; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -70,6 +72,27 @@
   .tbtn:active, .tbtn.on { background: rgba(224,98,45,.55); border-color: var(--rust); }
   #btn-jump { right: calc(env(safe-area-inset-right, 0px) + 24px); bottom: calc(env(safe-area-inset-bottom, 0px) + 88px); width: 74px; height: 74px; }
   #btn-run  { right: calc(env(safe-area-inset-right, 0px) + 110px); bottom: calc(env(safe-area-inset-bottom, 0px) + 30px); width: 58px; height: 58px; }
+  #btn-atk  { right: calc(env(safe-area-inset-right, 0px) + 30px); bottom: calc(env(safe-area-inset-bottom, 0px) + 180px); width: 88px; height: 88px; font-size: 13px; border-color: rgba(224,98,45,.6); }
+  /* ресурсы */
+  #res {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 58px;
+    display: flex; gap: 10px; font-size: 13px;
+    background: rgba(11,15,13,.55); padding: 6px 10px; border-right: 2px solid var(--rust);
+  }
+  #res span { display: flex; gap: 4px; align-items: center; }
+  /* всплывающий +N */
+  .floater {
+    position: absolute; left: 50%; top: 56%;
+    transform: translateX(-50%);
+    font-size: 16px; font-weight: 700; color: var(--paper);
+    text-shadow: 0 1px 6px rgba(0,0,0,.9);
+    animation: floatUp 0.9s ease-out forwards;
+    pointer-events: none;
+  }
+  @keyframes floatUp {
+    from { opacity: 1; translate: 0 0; }
+    to { opacity: 0; translate: 0 -60px; }
+  }
   #btn-set  { pointer-events: auto; position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 10px;
     width: 38px; height: 38px; border-radius: 8px; border: 1px solid #35443a;
     background: rgba(11,15,13,.55); color: var(--fog); font-size: 17px; display: grid; place-items: center; }
@@ -101,17 +124,20 @@
 <div id="hud">
   <div class="crosshair"></div>
   <div class="info" id="info">ПОЛИГОН‑7 · подключение…</div>
+  <div id="res"><span>🪵 <b id="res-wood">0</b></span><span>🪨 <b id="res-stone">0</b></span></div>
   <div id="joy" class="touch-only"><div class="thumb"></div></div>
   <button id="btn-jump" class="tbtn touch-only">ПРЫЖОК</button>
   <button id="btn-run" class="tbtn touch-only">БЕГ</button>
+  <button id="btn-atk" class="tbtn touch-only">АТАКА</button>
   <button id="btn-set">⚙</button>
 </div>
 
 <div id="start">
   <h1>ПОЛИГОН<b>‑7</b></h1>
   <p>Секретный советский полигон в тайге. Выживи. Построй. Удержи.<br>
-     ПК: WASD + мышь, Shift — бег, Space — прыжок.<br>
-     Телефон: левый палец — джойстик, правый — камера.</p>
+     ПК: WASD + мышь, ЛКМ — удар, Shift — бег, Space — прыжок.<br>
+     Телефон: левый палец — джойстик, правый — камера, АТАКА — бить.<br>
+     Подойди к дереву или камню и бей — собирай ресурсы.</p>
   <input id="name" maxlength="24" placeholder="Позывной" autocomplete="off">
   <button id="play">ВЫСАДИТЬСЯ</button>
 </div>

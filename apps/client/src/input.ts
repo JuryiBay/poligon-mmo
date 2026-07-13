@@ -21,6 +21,7 @@ export class Controller {
   private keys = new Set<string>();
   private jumpLatch = false;
   private runToggle = false;
+  attackHeld = false;
   private joyId: number | null = null;
   private joyOrigin = { x: 0, y: 0 };
   private joyVec = { x: 0, y: 0 };
@@ -76,6 +77,13 @@ export class Controller {
       if (document.pointerLockElement === this.canvas) {
         this.addLook(e.movementX, e.movementY, LOOK_SENS_BASE);
       }
+    });
+    // удар только когда мышь захвачена — клик захвата не бьёт
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && document.pointerLockElement === this.canvas) this.attackHeld = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.attackHeld = false;
     });
   }
 
@@ -134,6 +142,12 @@ export class Controller {
     const jumpBtn = document.getElementById('btn-jump') as HTMLButtonElement;
     jumpBtn.addEventListener('touchstart', (e) => { this.jumpLatch = true; e.preventDefault(); }, { passive: false });
     jumpBtn.addEventListener('click', () => { this.jumpLatch = true; });
+
+    const atkBtn = document.getElementById('btn-atk') as HTMLButtonElement;
+    atkBtn.addEventListener('touchstart', (e) => { this.attackHeld = true; e.preventDefault(); }, { passive: false });
+    const atkEnd = (e: Event) => { this.attackHeld = false; e.preventDefault(); };
+    atkBtn.addEventListener('touchend', atkEnd);
+    atkBtn.addEventListener('touchcancel', atkEnd);
 
     const runBtn = document.getElementById('btn-run') as HTMLButtonElement;
     const toggleRun = (e?: Event) => {

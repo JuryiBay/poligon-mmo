@@ -1,21 +1,49 @@
 // Визуальный мир: рельеф/лес из общего детерминированного кода + ориентиры.
 // День/ночь считаются от СЕРВЕРНОГО времени — у всех игроков одно небо.
 import * as THREE from 'three';
-import { terrainH, generatePlacements } from '@p7/shared';
+import { terrainH, generatePlacements, type Placement, type PlacementKind } from '@p7/shared';
 
 export const DAY_CYCLE_MS = 10 * 60 * 1000; // полный цикл суток — 10 минут
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-/** 0 = день, 1 = ночь */
+/**
+ * 0 = день, 1 = ночь. День занимает ~70% цикла (как в Rust — ночь короткая
+ * и страшная): 0..0.62 день, 0.62..0.70 закат, 0.70..0.92 ночь, 0.92..1 рассвет.
+ */
 export function nightK(serverNow: number): number {
-  const frac = (serverNow % DAY_CYCLE_MS) / DAY_CYCLE_MS;
-  const elev = Math.sin(frac * Math.PI * 2); // >0 — солнце над горизонтом
-  return clamp01(0.5 - elev * 1.6);
+  const f = (serverNow % DAY_CYCLE_MS) / DAY_CYCLE_MS;
+  const smooth = (a: number, b: number, x: number) => {
+    const k = clamp01((x - a) / (b - a));
+    return k * k * (3 - 2 * k);
+  };
+  if (f < 0.62) return 0;
+  if (f < 0.7) return smooth(0.62, 0.7, f);
+  if (f < 0.92) return 1;
+  return 1 - smooth(0.92, 1, f);
+}
+
+interface NodeVisual {
+  obj: THREE.Object3D;
+  kind: PlacementKind;
+  baseScale: THREE.Vector3;
+  baseRotZ: number;
+}
+
+interface NodeAnim {
+  id: number;
+  type: 'shake' | 'fall' | 'respawn';
+  t: number;
 }
 
 export class World {
   readonly scene = new THREE.Scene();
+  readonly placements: Placement[] = generatePlacements();
+  /** Отладка: форс времени суток (0 день … 1 ночь), null = серверное время. */
+  forcedNight: number | null = null;
+  private nodeVisuals = new Map<number, NodeVisual>();
+  private anims: NodeAnim[] = [];
+  private stars!: THREE.Points;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private water: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
@@ -32,8 +60,8 @@ export class World {
   };
   private NIGHT = {
     sky: new THREE.Color('#0a1322'), fogNear: 30, fogFar: 150,
-    sunColor: new THREE.Color('#8fb4d8'), sunInt: 0.35, sunPos: new THREE.Vector3(-38, 42, -15),
-    hemiInt: 0.16, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
+    sunColor: new THREE.Color('#8fb4d8'), sunInt: 0.4, sunPos: new THREE.Vector3(-38, 42, -15),
+    hemiInt: 0.24, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
   };
 
   constructor(shadows: boolean) {
@@ -120,38 +148,100 @@ export class World {
     const capSnow = new THREE.MeshStandardMaterial({ color: '#dbe4e0', flatShading: true });
     const rockMat = new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true });
 
-    for (const pl of generatePlacements()) {
+    this.placements.forEach((pl, id) => {
+      let obj: THREE.Object3D;
       if (pl.kind === 'rock') {
         const rk = new THREE.Mesh(new THREE.IcosahedronGeometry(0.4 + pl.scale, 0), rockMat);
         rk.scale.y = 0.6 + (pl.scale % 0.5);
         rk.rotation.set(pl.rot, pl.rot * 2, pl.rot * 0.5);
         rk.position.set(pl.x, pl.y, pl.z);
         rk.castShadow = shadows;
-        this.scene.add(rk);
-        continue;
+        obj = rk;
+      } else {
+        const g = new THREE.Group();
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.1, 5), trunkMat);
+        trunk.position.y = 0.55;
+        g.add(trunk);
+        const leaf = pl.kind === 'pineSnow' ? leafSnow : (pl.rot > Math.PI ? leafA : leafB);
+        const tiers: Array<[number, number, number]> = [[1.35, 1.7, 1.35], [1.05, 1.5, 2.35], [0.7, 1.3, 3.25]];
+        for (const [r, h, y] of tiers) {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), leaf);
+          cone.position.y = y;
+          cone.castShadow = shadows;
+          g.add(cone);
+        }
+        if (pl.kind === 'pineSnow') {
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.7, 6), capSnow);
+          cap.position.y = 3.75;
+          g.add(cap);
+        }
+        g.scale.setScalar(pl.scale);
+        g.rotation.y = pl.rot;
+        g.position.set(pl.x, pl.y - 0.05, pl.z);
+        obj = g;
       }
-      const g = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.1, 5), trunkMat);
-      trunk.position.y = 0.55;
-      g.add(trunk);
-      const leaf = pl.kind === 'pineSnow' ? leafSnow : (pl.rot > Math.PI ? leafA : leafB);
-      const tiers: Array<[number, number, number]> = [[1.35, 1.7, 1.35], [1.05, 1.5, 2.35], [0.7, 1.3, 3.25]];
-      for (const [r, h, y] of tiers) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), leaf);
-        cone.position.y = y;
-        cone.castShadow = shadows;
-        g.add(cone);
+      this.scene.add(obj);
+      this.nodeVisuals.set(id, {
+        obj, kind: pl.kind, baseScale: obj.scale.clone(), baseRotZ: obj.rotation.z,
+      });
+    });
+  }
+
+  // ── анимации нод добычи ─────────────────────────────────────
+  shakeNode(id: number): void {
+    if (this.nodeVisuals.has(id)) this.anims.push({ id, type: 'shake', t: 0 });
+  }
+
+  /** Нода выбита: дерево падает, камень рассыпается. instant — без анимации. */
+  depleteNode(id: number, instant = false): void {
+    const v = this.nodeVisuals.get(id);
+    if (!v) return;
+    if (instant) { v.obj.visible = false; return; }
+    this.anims = this.anims.filter((a) => a.id !== id);
+    this.anims.push({ id, type: 'fall', t: 0 });
+  }
+
+  respawnNode(id: number): void {
+    const v = this.nodeVisuals.get(id);
+    if (!v) return;
+    this.anims = this.anims.filter((a) => a.id !== id);
+    v.obj.visible = true;
+    v.obj.rotation.z = v.baseRotZ;
+    this.anims.push({ id, type: 'respawn', t: 0 });
+  }
+
+  private stepAnims(dt: number): void {
+    const done: NodeAnim[] = [];
+    for (const a of this.anims) {
+      const v = this.nodeVisuals.get(a.id);
+      if (!v) { done.push(a); continue; }
+      a.t += dt;
+      if (a.type === 'shake') {
+        const k = Math.min(a.t / 0.2, 1);
+        const pulse = 1 + Math.sin(k * Math.PI * 3) * 0.07 * (1 - k);
+        v.obj.scale.copy(v.baseScale).multiplyScalar(pulse);
+        if (k >= 1) { v.obj.scale.copy(v.baseScale); done.push(a); }
+      } else if (a.type === 'fall') {
+        const k = Math.min(a.t / 0.9, 1);
+        if (v.kind === 'rock') {
+          v.obj.scale.copy(v.baseScale).multiplyScalar(Math.max(0.02, 1 - k));
+        } else {
+          v.obj.rotation.z = v.baseRotZ + k * k * 1.5; // валится с ускорением
+        }
+        if (k >= 1) {
+          v.obj.visible = false;
+          v.obj.rotation.z = v.baseRotZ;
+          v.obj.scale.copy(v.baseScale);
+          done.push(a);
+        }
+      } else {
+        const k = Math.min(a.t / 0.45, 1);
+        const e = 1 - Math.pow(1 - k, 3);
+        v.obj.scale.copy(v.baseScale).multiplyScalar(Math.max(0.02, e));
+        if (k >= 1) { v.obj.scale.copy(v.baseScale); done.push(a); }
       }
-      if (pl.kind === 'pineSnow') {
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.7, 6), capSnow);
-        cap.position.y = 3.75;
-        g.add(cap);
-      }
-      g.scale.setScalar(pl.scale);
-      g.rotation.y = pl.rot;
-      g.position.set(pl.x, pl.y - 0.05, pl.z);
-      this.scene.add(g);
     }
+    if (done.length) this.anims = this.anims.filter((a) => !done.includes(a));
   }
 
   private buildMountains(): void {
@@ -181,7 +271,9 @@ export class World {
     }
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const mat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 0.9, transparent: true, opacity: 0 });
-    this.scene.add(new THREE.Points(geo, mat));
+    this.stars = new THREE.Points(geo, mat);
+    this.stars.visible = false;
+    this.scene.add(this.stars);
     return mat;
   }
 
@@ -268,9 +360,10 @@ export class World {
     return { light, outer, inner, beacon };
   }
 
-  /** Обновление атмосферы и живых огней. t — секунды локально, serverNow — мс сервера. */
-  update(t: number, serverNow: number): void {
-    const k = nightK(serverNow);
+  /** Обновление атмосферы, огней и анимаций. t — секунды локально, serverNow — мс сервера. */
+  update(t: number, dt: number, serverNow: number): void {
+    this.stepAnims(dt);
+    const k = this.forcedNight ?? nightK(serverNow);
     const bg = this.scene.background as THREE.Color;
     bg.copy(this.DAY.sky).lerp(this.NIGHT.sky, k);
     const fog = this.scene.fog as THREE.Fog;
@@ -282,7 +375,9 @@ export class World {
     this.sun.position.copy(this.DAY.sunPos).lerp(this.NIGHT.sunPos, k);
     this.hemi.intensity = THREE.MathUtils.lerp(this.DAY.hemiInt, this.NIGHT.hemiInt, k);
     this.starMat.opacity = THREE.MathUtils.lerp(this.DAY.stars, this.NIGHT.stars, k);
+    this.stars.visible = this.starMat.opacity > 0.03;
     this.water.material.color.copy(this.DAY.water).lerp(this.NIGHT.water, k);
+    this.water.position.y = 0.55 + Math.sin(t * 0.5) * 0.045; // прилив дышит
 
     const flick = 1 + Math.sin(t * 11) * 0.12 + Math.sin(t * 23 + 1) * 0.08;
     this.fireLight.intensity = THREE.MathUtils.lerp(this.DAY.fire, this.NIGHT.fire, k) * flick;

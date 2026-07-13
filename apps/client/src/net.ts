@@ -1,13 +1,17 @@
 // Сетевой слой клиента: подключение, синхронизация времени, отправка команд.
 import {
-  PROTOCOL_VERSION, type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd,
+  PROTOCOL_VERSION,
+  type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
 } from '@p7/shared';
 
 export interface NetEvents {
-  onWelcome(id: string, players: NetPlayer[], serverTime: number): void;
+  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory): void;
   onJoined(p: NetPlayer): void;
   onLeft(id: string): void;
   onSnap(time: number, last: number, players: NetPlayer[]): void;
+  onInv(inv: Inventory, gained?: { res: string; amount: number }): void;
+  onNodeDep(id: number): void;
+  onNodeUp(id: number): void;
   onError(message: string): void;
   onClose(): void;
 }
@@ -32,11 +36,14 @@ export class Net {
       switch (msg.t) {
         case 'welcome':
           this.timeOffset = msg.time - Date.now();
-          this.events.onWelcome(msg.id, msg.players, msg.time);
+          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv);
           break;
         case 'joined': this.events.onJoined(msg.p); break;
         case 'left': this.events.onLeft(msg.id); break;
         case 'snap': this.events.onSnap(msg.time, msg.last, msg.players); break;
+        case 'inv': this.events.onInv(msg.inv, msg.gained); break;
+        case 'nodeDep': this.events.onNodeDep(msg.id); break;
+        case 'nodeUp': this.events.onNodeUp(msg.id); break;
         case 'pong': {
           this.ping = Date.now() - msg.ts;
           this.timeOffset = msg.time + this.ping / 2 - Date.now();
@@ -57,6 +64,10 @@ export class Net {
 
   sendInputs(cmds: InputCmd[]): void {
     if (cmds.length > 0) this.send({ t: 'input', cmds });
+  }
+
+  sendHit(nodeId: number): void {
+    this.send({ t: 'hit', nodeId });
   }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */

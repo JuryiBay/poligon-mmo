@@ -1,7 +1,8 @@
 // Игровая комната: авторитарная симуляция всех игроков.
 import {
-  simStep, isValidCmd, findSpawn, MAX_CMD_DT,
-  type PlayerState, type InputCmd, type NetPlayer,
+  simStep, isValidCmd, findSpawn, generatePlacements, nodeMaxHp, nodeYield,
+  MAX_CMD_DT, HARVEST_RANGE, HARVEST_COOLDOWN_MS, NODE_RESPAWN_MS,
+  type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
 } from '@p7/shared';
 
 const MAX_PLAYERS = 40;
@@ -18,10 +19,25 @@ export interface GamePlayer {
   lastSeq: number;
   dtBudget: number;
   moving: boolean;
+  inv: Inventory;
+  lastHitAt: number;
+}
+
+interface NodeState {
+  hp: number;
+  respawnAt: number; // 0 = жива
+}
+
+export interface HitResult {
+  gained: { res: string; amount: number };
+  inv: Inventory;
+  depleted: boolean;
 }
 
 export class Game {
   readonly players = new Map<string, GamePlayer>();
+  readonly placements: Placement[] = generatePlacements();
+  private nodes: NodeState[] = this.placements.map((p) => ({ hp: nodeMaxHp(p.kind), respawnAt: 0 }));
   private colorIdx = 0;
 
   addPlayer(id: string, name: string, spawnRand: number): GamePlayer | null {
@@ -36,6 +52,8 @@ export class Game {
       lastSeq: 0,
       dtBudget: 0,
       moving: false,
+      inv: { wood: 0, stone: 0 },
+      lastHitAt: 0,
     };
     this.players.set(id, player);
     return player;
@@ -77,6 +95,48 @@ export class Game {
       }
       p.moving = movedThisTick;
     }
+  }
+
+  /** Удар по ноде. Сервер проверяет всё: ноду, дистанцию, кулдаун. */
+  hit(playerId: string, nodeId: unknown, now: number): HitResult | null {
+    const p = this.players.get(playerId);
+    if (!p) return null;
+    if (typeof nodeId !== 'number' || !Number.isInteger(nodeId)) return null;
+    const pl = this.placements[nodeId];
+    const node = this.nodes[nodeId];
+    if (!pl || !node || node.respawnAt > 0) return null;
+    if (now - p.lastHitAt < HARVEST_COOLDOWN_MS) return null;
+    const dist = Math.hypot(pl.x - p.state.x, pl.z - p.state.z);
+    if (dist > HARVEST_RANGE) return null;
+
+    p.lastHitAt = now;
+    node.hp -= 1;
+    const y = nodeYield(pl.kind);
+    p.inv = { ...p.inv, [y.res]: p.inv[y.res] + y.amount };
+    const depleted = node.hp <= 0;
+    if (depleted) node.respawnAt = now + NODE_RESPAWN_MS;
+    return { gained: { res: y.res, amount: y.amount }, inv: p.inv, depleted };
+  }
+
+  /** Вернуть id нод, возродившихся к моменту now. */
+  tickRespawns(now: number): number[] {
+    const up: number[] = [];
+    for (let i = 0; i < this.nodes.length; i++) {
+      const n = this.nodes[i];
+      if (n.respawnAt > 0 && n.respawnAt <= now) {
+        this.nodes[i] = { hp: nodeMaxHp(this.placements[i].kind), respawnAt: 0 };
+        up.push(i);
+      }
+    }
+    return up;
+  }
+
+  depletedNodeIds(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.nodes.length; i++) {
+      if (this.nodes[i].respawnAt > 0) out.push(i);
+    }
+    return out;
   }
 
   snapshotPlayers(): NetPlayer[] {

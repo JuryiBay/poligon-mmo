@@ -71,6 +71,20 @@ export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
   return out;
 }
 
+// ── добыча ресурсов ──────────────────────────────────────────
+export const HARVEST_RANGE = 3.6;        // м до ноды
+export const HARVEST_COOLDOWN_MS = 400;  // между ударами
+export const NODE_RESPAWN_MS = 60_000;   // возрождение ноды
+
+export type ResourceKind = 'wood' | 'stone';
+
+export function nodeMaxHp(kind: PlacementKind): number {
+  return kind === 'rock' ? 6 : 5;
+}
+export function nodeYield(kind: PlacementKind): { res: ResourceKind; amount: number } {
+  return kind === 'rock' ? { res: 'stone', amount: 8 } : { res: 'wood', amount: 10 };
+}
+
 /** Точка спавна: южный берег (низкий, безопасный). */
 export function findSpawn(rand: number): { x: number; y: number; z: number } {
   for (let i = 0; i < 64; i++) {

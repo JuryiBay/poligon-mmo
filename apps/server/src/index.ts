@@ -67,12 +67,23 @@ wss.on('connection', (ws) => {
       }
       joined = true;
       sockets.set(id, ws);
-      send(ws, { t: 'welcome', id, time: Date.now(), players: game.snapshotPlayers() });
+      send(ws, {
+        t: 'welcome', id, time: Date.now(),
+        players: game.snapshotPlayers(),
+        depleted: game.depletedNodeIds(),
+        inv: player.inv,
+      });
       const [me] = game.snapshotPlayers().filter((p) => p.id === id);
       broadcast({ t: 'joined', p: me }, id);
       app.log.info({ id, name: player.name }, 'игрок вошёл');
     } else if (msg.t === 'input' && joined) {
       game.queueInputs(id, msg.cmds);
+    } else if (msg.t === 'hit' && joined) {
+      const res = game.hit(id, msg.nodeId, Date.now());
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv, gained: res.gained });
+        if (res.depleted) broadcast({ t: 'nodeDep', id: msg.nodeId });
+      }
     } else if (msg.t === 'ping') {
       send(ws, { t: 'pong', ts: msg.ts, time: Date.now() });
     }
@@ -97,6 +108,10 @@ setInterval(() => {
   const dt = Number(now - lastTick) / 1e9;
   lastTick = now;
   game.tick(dt);
+
+  for (const nodeId of game.tickRespawns(Date.now())) {
+    broadcast({ t: 'nodeUp', id: nodeId });
+  }
 
   snapAccum += dt;
   if (snapAccum >= 1 / SNAPSHOT_RATE) {
