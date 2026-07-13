@@ -2,12 +2,19 @@
 import {
   PROTOCOL_VERSION,
   type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
-  type Structure, type StructKind, type EdgeType,
+  type Structure, type StructKind, type EdgeType, type LootBag,
 } from '@p7/shared';
 
 export interface NetEvents {
-  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[]): void;
+  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number): void;
   onBuilt(s: Structure): void;
+  onHp(hp: number): void;
+  onHitmark(damage: number): void;
+  onDeath(by: string): void;
+  onRespawn(x: number, y: number, z: number, hp: number): void;
+  onKill(killer: string, victim: string): void;
+  onBag(bag: LootBag): void;
+  onBagGone(id: number): void;
   onJoined(p: NetPlayer): void;
   onLeft(id: string): void;
   onSnap(time: number, last: number, players: NetPlayer[]): void;
@@ -39,9 +46,16 @@ export class Net {
       switch (msg.t) {
         case 'welcome':
           this.timeOffset = msg.time - Date.now();
-          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures);
+          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp);
           break;
         case 'built': this.events.onBuilt(msg.s); break;
+        case 'hp': this.events.onHp(msg.hp); break;
+        case 'hitmark': this.events.onHitmark(msg.damage); break;
+        case 'death': this.events.onDeath(msg.by); break;
+        case 'respawn': this.events.onRespawn(msg.x, msg.y, msg.z, msg.hp); break;
+        case 'kill': this.events.onKill(msg.killer, msg.victim); break;
+        case 'bag': this.events.onBag(msg.bag); break;
+        case 'bagGone': this.events.onBagGone(msg.id); break;
         case 'joined': this.events.onJoined(msg.p); break;
         case 'left': this.events.onLeft(msg.id); break;
         case 'snap': this.events.onSnap(msg.time, msg.last, msg.players); break;
@@ -81,6 +95,14 @@ export class Net {
 
   sendBuild(kind: StructKind, gx: number, gz: number, et: EdgeType | null): void {
     this.send({ t: 'build', kind, gx, gz, et });
+  }
+
+  sendAttack(): void {
+    this.send({ t: 'attack' });
+  }
+
+  sendLoot(bagId: number): void {
+    this.send({ t: 'loot', bagId });
   }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */

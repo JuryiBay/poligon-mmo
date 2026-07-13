@@ -4,8 +4,10 @@ import {
   structureCenter, BuildState,
   MAX_CMD_DT, HARVEST_RANGE, HARVEST_COOLDOWN_MS, NODE_RESPAWN_MS,
   BUILD_COST, BUILD_RANGE, BUILD_COOLDOWN_MS,
+  PLAYER_MAX_HP, MELEE_DAMAGE, MELEE_RANGE, MELEE_ARC_DOT, MELEE_COOLDOWN_MS,
+  LOOT_RANGE, BAG_TTL_MS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
-  type Structure, type StructKind, type EdgeType,
+  type Structure, type StructKind, type EdgeType, type LootBag,
 } from '@p7/shared';
 
 const MAX_PLAYERS = 40;
@@ -23,8 +25,11 @@ export interface GamePlayer {
   dtBudget: number;
   moving: boolean;
   inv: Inventory;
+  hp: number;
+  token?: string;
   lastHitAt: number;
   lastBuildAt: number;
+  lastMeleeAt: number;
 }
 
 interface NodeState {
@@ -44,9 +49,11 @@ export class Game {
   readonly players = new Map<string, GamePlayer>();
   readonly placements: Placement[] = generatePlacements();
   readonly build = new BuildState();
+  readonly bags = new Map<number, LootBag & { expiresAt: number }>();
   private nodes: NodeState[] = this.placements.map((p) => ({ hp: nodeMaxHp(p.kind), respawnAt: 0 }));
   private colorIdx = 0;
   private structSeq = 0;
+  private bagSeq = 0;
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
 
@@ -78,8 +85,11 @@ export class Game {
       dtBudget: 0,
       moving: false,
       inv: this.loadByToken(token) ?? { wood: 0, stone: 0 },
+      hp: PLAYER_MAX_HP,
+      token,
       lastHitAt: 0,
       lastBuildAt: 0,
+      lastMeleeAt: 0,
     };
     this.players.set(id, player);
     return player;
@@ -170,6 +180,83 @@ export class Game {
     const s: Structure = { id: ++this.structSeq, kind: kind as StructKind, gx, gz, et: edge as EdgeType | null, y };
     this.build.add(s);
     return { s, inv: p.inv };
+  }
+
+  /**
+   * Удар по игроку: сервер сам ищет жертву в радиусе и конусе по yaw атакующего.
+   * Клиент не может выбрать цель — только махнуть.
+   */
+  melee(attackerId: string, now: number):
+    | { victimId: string; victimName: string; hp: number; died: boolean; bag: LootBag | null; respawn: PlayerState | null }
+    | null {
+    const a = this.players.get(attackerId);
+    if (!a) return null;
+    if (now - a.lastMeleeAt < MELEE_COOLDOWN_MS) return null;
+    a.lastMeleeAt = now;
+
+    const fx = -Math.sin(a.state.yaw), fz = -Math.cos(a.state.yaw);
+    let victim: GamePlayer | null = null;
+    let bestDist = MELEE_RANGE;
+    for (const p of this.players.values()) {
+      if (p.id === attackerId) continue;
+      const dx = p.state.x - a.state.x, dz = p.state.z - a.state.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > MELEE_RANGE || Math.abs(p.state.y - a.state.y) > 2.2) continue;
+      const dot = dist < 0.01 ? 1 : (dx / dist) * fx + (dz / dist) * fz;
+      if (dot < MELEE_ARC_DOT) continue;
+      if (dist < bestDist + 0.001) { bestDist = dist; victim = p; }
+    }
+    if (!victim) return null;
+
+    victim.hp = Math.max(0, victim.hp - MELEE_DAMAGE);
+    if (victim.hp > 0) {
+      return { victimId: victim.id, victimName: victim.name, hp: victim.hp, died: false, bag: null, respawn: null };
+    }
+
+    // смерть: мешок с лутом, пустой инвентарь, респавн на берегу
+    let bag: LootBag | null = null;
+    if (victim.inv.wood > 0 || victim.inv.stone > 0) {
+      bag = {
+        id: ++this.bagSeq,
+        x: victim.state.x, y: victim.state.y, z: victim.state.z,
+        inv: victim.inv,
+      };
+      this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
+    }
+    victim.inv = { wood: 0, stone: 0 };
+    const sp = findSpawn(Math.random());
+    victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.PI, pitch: 0, grounded: true };
+    victim.hp = PLAYER_MAX_HP;
+    victim.queue = [];
+    victim.dtBudget = 0;
+    return { victimId: victim.id, victimName: victim.name, hp: 0, died: true, bag, respawn: victim.state };
+  }
+
+  /** Подобрать мешок. */
+  loot(playerId: string, bagId: unknown):
+    | { inv: Inventory; bagId: number }
+    | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof bagId !== 'number') return null;
+    const bag = this.bags.get(bagId);
+    if (!bag) return null;
+    if (Math.hypot(bag.x - p.state.x, bag.z - p.state.z) > LOOT_RANGE) return null;
+    p.inv = { wood: p.inv.wood + bag.inv.wood, stone: p.inv.stone + bag.inv.stone };
+    this.bags.delete(bagId);
+    return { inv: p.inv, bagId };
+  }
+
+  /** Истёкшие мешки. */
+  tickBags(now: number): number[] {
+    const gone: number[] = [];
+    for (const [id, b] of this.bags) {
+      if (b.expiresAt <= now) { this.bags.delete(id); gone.push(id); }
+    }
+    return gone;
+  }
+
+  listBags(): LootBag[] {
+    return Array.from(this.bags.values()).map(({ expiresAt: _e, ...b }) => b);
   }
 
   /** Вернуть id нод, возродившихся к моменту now. */

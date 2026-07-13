@@ -76,6 +76,8 @@ wss.on('connection', (ws) => {
         depleted: game.depletedNodeIds(),
         inv: player.inv,
         structures: game.build.list(),
+        bags: game.listBags(),
+        hp: player.hp,
       });
       const [me] = game.snapshotPlayers().filter((p) => p.id === id);
       broadcast({ t: 'joined', p: me }, id);
@@ -87,6 +89,38 @@ wss.on('connection', (ws) => {
       if (res) {
         send(ws, { t: 'inv', inv: res.inv, gained: res.gained });
         if (res.depleted) broadcast({ t: 'nodeDep', id: msg.nodeId });
+        game.saveByToken(token, res.inv);
+      }
+    } else if (msg.t === 'attack' && joined) {
+      const res = game.melee(id, Date.now());
+      if (res) {
+        send(ws, { t: 'hitmark', damage: 25 });
+        const victimWs = sockets.get(res.victimId);
+        if (victimWs) send(victimWs, { t: 'hp', hp: res.hp });
+        if (res.died) {
+          const killer = game.players.get(id)?.name ?? '???';
+          if (victimWs) {
+            send(victimWs, { t: 'death', by: killer });
+            if (res.respawn) {
+              send(victimWs, {
+                t: 'respawn',
+                x: res.respawn.x, y: res.respawn.y, z: res.respawn.z,
+                hp: 100,
+              });
+            }
+          }
+          broadcast({ t: 'kill', killer, victim: res.victimName });
+          if (res.bag) broadcast({ t: 'bag', bag: res.bag });
+          const victim = game.players.get(res.victimId);
+          if (victim) game.saveByToken(victim.token, victim.inv);
+          app.log.info({ killer, victim: res.victimName }, 'убийство');
+        }
+      }
+    } else if (msg.t === 'loot' && joined) {
+      const res = game.loot(id, msg.bagId);
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        broadcast({ t: 'bagGone', id: res.bagId });
         game.saveByToken(token, res.inv);
       }
     } else if (msg.t === 'build' && joined) {
@@ -133,6 +167,9 @@ setInterval(() => {
 
   for (const nodeId of game.tickRespawns(Date.now())) {
     broadcast({ t: 'nodeUp', id: nodeId });
+  }
+  for (const bagId of game.tickBags(Date.now())) {
+    broadcast({ t: 'bagGone', id: bagId });
   }
 
   snapAccum += dt;

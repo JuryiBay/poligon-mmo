@@ -27,6 +27,23 @@ export interface Inventory {
   stone: number;
 }
 
+// ── бой ──────────────────────────────────────────
+export const PLAYER_MAX_HP = 100;
+export const MELEE_DAMAGE = 25;
+export const MELEE_RANGE = 2.4;
+export const MELEE_ARC_DOT = 0.45;   // насколько «в конусе» должен быть враг
+export const MELEE_COOLDOWN_MS = 500;
+export const LOOT_RANGE = 3;
+export const BAG_TTL_MS = 5 * 60_000;
+
+export interface LootBag {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  inv: Inventory;
+}
+
 export const MAX_CHAT_LEN = 120;
 export const CHAT_COOLDOWN_MS = 1000;
 
@@ -34,12 +51,14 @@ export type ClientMsg =
   | { t: 'join'; v: number; name: string; token?: string }
   | { t: 'input'; cmds: InputCmd[] }
   | { t: 'hit'; nodeId: number }
+  | { t: 'attack' }
+  | { t: 'loot'; bagId: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[] }
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
   | { t: 'snap'; time: number; last: number; players: NetPlayer[] }
@@ -47,6 +66,13 @@ export type ServerMsg =
   | { t: 'nodeDep'; id: number }
   | { t: 'nodeUp'; id: number }
   | { t: 'built'; s: Structure }
+  | { t: 'hp'; hp: number }
+  | { t: 'hitmark'; damage: number }
+  | { t: 'death'; by: string }
+  | { t: 'respawn'; x: number; y: number; z: number; hp: number }
+  | { t: 'kill'; killer: string; victim: string }
+  | { t: 'bag'; bag: LootBag }
+  | { t: 'bagGone'; id: number }
   | { t: 'chat'; from: string; text: string }
   | { t: 'pong'; ts: number; time: number }
   | { t: 'error'; message: string };

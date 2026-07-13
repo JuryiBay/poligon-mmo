@@ -123,11 +123,15 @@ export class RemotePlayers {
       }
       const span = b.t - a.t;
       const k = span > 0 ? Math.min(1, Math.max(0, (renderTime - a.t) / span)) : 1;
-      av.group.position.set(
-        a.x + (b.x - a.x) * k,
-        a.y + (b.y - a.y) * k,
-        a.z + (b.z - a.z) * k,
-      );
+      if (Math.hypot(b.x - a.x, b.z - a.z) > 8) {
+        av.group.position.set(b.x, b.y, b.z); // респавн/телепорт — без скольжения
+      } else {
+        av.group.position.set(
+          a.x + (b.x - a.x) * k,
+          a.y + (b.y - a.y) * k,
+          a.z + (b.z - a.z) * k,
+        );
+      }
       // кратчайший поворот по yaw
       let dy = b.yaw - a.yaw;
       while (dy > Math.PI) dy -= Math.PI * 2;

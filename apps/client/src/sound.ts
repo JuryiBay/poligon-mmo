@@ -28,4 +28,8 @@ export const sfx = {
   swing: () => blip(90, 0.05, 'sawtooth', 0.06),
   jump: () => blip(260, 0.08, 'triangle', 0.12),
   fall: () => blip(70, 0.35, 'sawtooth', 0.16),
+  hurt: () => blip(110, 0.18, 'sawtooth', 0.3),
+  hitmark: () => blip(520, 0.06, 'square', 0.14),
+  death: () => { blip(90, 0.5, 'sawtooth', 0.3); blip(60, 0.7, 'triangle', 0.2); },
+  loot: () => { blip(340, 0.07, 'triangle', 0.15); blip(500, 0.09, 'triangle', 0.12); },
 };

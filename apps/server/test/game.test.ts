@@ -196,6 +196,79 @@ describe('Game', () => {
     expect(g.place('нет', 'foundation', 10, 10, null, 4000)).toBeNull();
   });
 
+  test('PvP: удар в конусе ранит, вне радиуса и за спиной — нет', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Атакер', 0.5)!;
+    const v = g.addPlayer('v', 'Жертва', 0.5)!;
+    // жертва в 1.5 м строго на север, атакер смотрит на север (yaw=0 → -Z)
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    v.state = { ...v.state, x: 0, z: -1.5, y: a.state.y };
+    const r1 = g.melee('a', 10_000);
+    expect(r1).not.toBeNull();
+    expect(r1!.victimId).toBe('v');
+    expect(r1!.hp).toBe(75);
+    expect(r1!.died).toBe(false);
+    // кулдаун
+    expect(g.melee('a', 10_100)).toBeNull();
+    // жертва за спиной — промах
+    a.state = { ...a.state, yaw: Math.PI };
+    expect(g.melee('a', 11_000)).toBeNull();
+    // далеко — промах
+    a.state = { ...a.state, yaw: 0 };
+    v.state = { ...v.state, z: -5 };
+    expect(g.melee('a', 12_000)).toBeNull();
+  });
+
+  test('PvP: смерть роняет мешок, жертва чистая на берегу, мешок лутается', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Атакер', 0.5)!;
+    const v = g.addPlayer('v', 'Жертва', 0.5)!;
+    v.inv = { wood: 120, stone: 30 };
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    let t = 10_000;
+    let last: ReturnType<Game['melee']> = null;
+    for (let i = 0; i < 4; i++) {
+      v.state = { ...v.state, x: 0, z: -1.5, y: a.state.y }; // держим жертву на месте
+      last = g.melee('a', t);
+      expect(last).not.toBeNull();
+      t += 600;
+    }
+    expect(last!.died).toBe(true);
+    expect(last!.bag).not.toBeNull();
+    expect(last!.bag!.inv).toEqual({ wood: 120, stone: 30 });
+    // жертва: полный хп, пустой инвентарь, южный берег
+    expect(v.hp).toBe(100);
+    expect(v.inv).toEqual({ wood: 0, stone: 0 });
+    expect(v.state.z).toBeGreaterThan(20);
+    // лут мешка атакером: рядом — можно
+    a.state = { ...a.state, x: last!.bag!.x + 1, z: last!.bag!.z };
+    const loot = g.loot('a', last!.bag!.id);
+    expect(loot).not.toBeNull();
+    expect(loot!.inv).toEqual({ wood: 120, stone: 30 });
+    expect(g.listBags()).toHaveLength(0);
+    // повторно — мешка нет
+    expect(g.loot('a', last!.bag!.id)).toBeNull();
+  });
+
+  test('PvP: мешок истекает по TTL', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'А', 0.5)!;
+    const v = g.addPlayer('v', 'Ж', 0.5)!;
+    v.inv = { wood: 10, stone: 0 };
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    let t = 10_000;
+    for (let i = 0; i < 4; i++) {
+      v.state = { ...v.state, x: 0, z: -1.5, y: a.state.y };
+      g.melee('a', t);
+      t += 600;
+    }
+    expect(g.listBags()).toHaveLength(1);
+    expect(g.tickBags(t + 1000)).toHaveLength(0);
+    const gone = g.tickBags(t + 6 * 60_000);
+    expect(gone).toHaveLength(1);
+    expect(g.listBags()).toHaveLength(0);
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

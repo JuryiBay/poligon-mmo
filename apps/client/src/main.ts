@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
   BuildState, BUILD_COST, CELL, groundAt,
+  MELEE_RANGE, MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
-  type Structure, type StructKind, type EdgeType,
+  type Structure, type StructKind, type EdgeType, type LootBag,
 } from '@p7/shared';
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
@@ -68,7 +69,65 @@ let lastSwing = 0;
 let kick = 0;          // отдача удара в камере
 let bobPhase = 0;      // фаза шага
 let inv: Inventory = { wood: 0, stone: 0 };
+let hp = PLAYER_MAX_HP;
 const depleted = new Set<number>();
+
+// мешки с лутом
+const bagMeshes = new Map<number, THREE.Group>();
+const bagData = new Map<number, LootBag>();
+
+function addBag(bag: LootBag): void {
+  if (bagMeshes.has(bag.id)) return;
+  bagData.set(bag.id, bag);
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.55, 0.4, 0.4),
+    new THREE.MeshStandardMaterial({ color: '#4a3b28', flatShading: true }));
+  body.position.y = 0.2;
+  g.add(body);
+  const knot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 6, 6),
+    new THREE.MeshStandardMaterial({ color: '#2d2318', flatShading: true }));
+  knot.position.y = 0.45;
+  g.add(knot);
+  g.position.set(bag.x, bag.y, bag.z);
+  bagMeshes.set(bag.id, g);
+  world.scene.add(g);
+}
+
+function removeBag(id: number): void {
+  const g = bagMeshes.get(id);
+  if (g) world.scene.remove(g);
+  bagMeshes.delete(id);
+  bagData.delete(id);
+}
+
+function nearestBag(): number | null {
+  if (!selfState) return null;
+  let best: number | null = null, bd = LOOT_RANGE - 0.4;
+  for (const b of bagData.values()) {
+    const d = Math.hypot(b.x - selfState.x, b.z - selfState.z);
+    if (d < bd) { bd = d; best = b.id; }
+  }
+  return best;
+}
+
+/** Чужой игрок в радиусе и конусе удара (клиентская наводка; сервер перепроверит). */
+function enemyInReach(): boolean {
+  if (!selfState) return false;
+  const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
+  for (const r of remotes.positions()) {
+    const dx = r.x - selfState.x, dz = r.z - selfState.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > MELEE_RANGE || dist < 0.01) continue;
+    if ((dx / dist) * fx + (dz / dist) * fz >= MELEE_ARC_DOT) return true;
+  }
+  return false;
+}
+
+function updateHpHud(): void {
+  (document.getElementById('hp-bar') as HTMLElement).style.width = `${hp}%`;
+}
 
 // стройка
 const buildState = new BuildState();
@@ -158,12 +217,29 @@ function pickTarget(): number | null {
 
 const structMeshes = new StructureMeshes(world.scene, shadows);
 
+function addChatLine(from: string, text: string, system = false): void {
+  const log = document.getElementById('chat-log') as HTMLElement;
+  const line = document.createElement('div');
+  line.style.cssText = `background:rgba(11,15,13,.55);padding:2px 8px;border-left:2px solid ${system ? '#c9503e' : '#e0622d'};text-shadow:0 1px 3px #000;`;
+  const b = document.createElement('b');
+  b.textContent = from;
+  b.style.color = system ? '#c9503e' : '#d8c93a';
+  line.append(b, `${system ? ' ' : ': '}${text}`);
+  log.appendChild(line);
+  while (log.children.length > 6) log.firstChild?.remove();
+  setTimeout(() => { line.style.transition = 'opacity 1s'; line.style.opacity = '0'; }, 9000);
+  setTimeout(() => line.remove(), 10500);
+}
+
 const net = new Net({
-  onWelcome(id, players, _time, depletedIds, myInv, structures) {
+  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp) {
     for (const s of structures) {
       buildState.add(s);
       structMeshes.add(s);
     }
+    for (const b of bags) addBag(b);
+    hp = myHp;
+    updateHpHud();
     selfId = id;
     for (const p of players) {
       if (p.id === id) {
@@ -205,6 +281,40 @@ const net = new Net({
     structMeshes.add(s);
     sfx.hitWood();
   },
+  onHp(newHp) {
+    hp = newHp;
+    updateHpHud();
+    sfx.hurt();
+    const flash = document.getElementById('dmg-flash') as HTMLElement;
+    flash.style.opacity = '1';
+    setTimeout(() => { flash.style.opacity = '0'; }, 120);
+  },
+  onHitmark(damage) {
+    sfx.hitmark();
+    floatText(`−${damage} ⚔`);
+  },
+  onDeath(by) {
+    sfx.death();
+    (document.getElementById('death-by') as HTMLElement).textContent = `тебя убил: ${by}`;
+    (document.getElementById('death') as HTMLElement).style.display = 'flex';
+  },
+  onRespawn(x, y, z, newHp) {
+    selfState = { x, y, z, vy: 0, yaw: Math.PI, pitch: 0, grounded: true };
+    controller.yaw = Math.PI;
+    controller.pitch = 0;
+    pending = [];
+    outbox = [];
+    hp = newHp;
+    updateHpHud();
+    setTimeout(() => {
+      (document.getElementById('death') as HTMLElement).style.display = 'none';
+    }, 1600);
+  },
+  onKill(killer, victim) {
+    addChatLine('⚔', `${killer} убил ${victim}`, true);
+  },
+  onBag(bag) { addBag(bag); },
+  onBagGone(id) { removeBag(id); },
   onInv(newInv, gained) {
     inv = newInv;
     updateResHud();
@@ -219,19 +329,7 @@ const net = new Net({
     depleted.delete(id);
     world.respawnNode(id);
   },
-  onChat(from, text) {
-    const log = document.getElementById('chat-log') as HTMLElement;
-    const line = document.createElement('div');
-    line.style.cssText = 'background:rgba(11,15,13,.55);padding:2px 8px;border-left:2px solid #e0622d;text-shadow:0 1px 3px #000;';
-    const b = document.createElement('b');
-    b.textContent = from;
-    b.style.color = '#d8c93a';
-    line.append(b, `: ${text}`);
-    log.appendChild(line);
-    while (log.children.length > 6) log.firstChild?.remove();
-    setTimeout(() => { line.style.transition = 'opacity 1s'; line.style.opacity = '0'; }, 9000);
-    setTimeout(() => line.remove(), 10500);
-  },
+  onChat(from, text) { addChatLine(from, text); },
   onError(message) { toast(`⚠ ${message}`); },
   onClose() { if (joined) toast('Связь с полигоном потеряна.\nОбнови страницу.'); },
 });
@@ -271,6 +369,10 @@ document.getElementById('btn-build')!.addEventListener('click', () => setBuildMo
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (e.code === 'KeyB' && joined) setBuildMode(!buildMode);
+  if (e.code === 'KeyE' && joined) {
+    const bagId = nearestBag();
+    if (bagId !== null) { net.sendLoot(bagId); sfx.loot(); }
+  }
   if (buildMode) {
     const map: Record<string, StructKind> = {
       Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling',
@@ -371,12 +473,20 @@ function frame(): void {
         kick = -0.055;
         swingT = 0;
         const target = pickTarget();
-        if (target !== null) {
+        const bagId = nearestBag();
+        if (enemyInReach()) {
+          net.sendAttack();          // жертву выбирает сервер по yaw
+          sfx.swing();
+        } else if (target !== null) {
           world.shakeNode(target);
           net.sendHit(target);
           if (world.placements[target].kind === 'rock') sfx.hitStone();
           else sfx.hitWood();
+        } else if (bagId !== null) {
+          net.sendLoot(bagId);
+          sfx.loot();
         } else {
+          net.sendAttack();
           sfx.swing();
         }
       }
@@ -429,8 +539,12 @@ function frame(): void {
   if (infoAccum > 0.5 && joined && selfState) {
     infoAccum = 0;
     const hintEl = document.getElementById('hint') as HTMLElement;
+    const bagNear = nearestBag();
     const target = pickTarget();
-    if (target !== null) {
+    if (bagNear !== null) {
+      hintEl.textContent = controller.isTouch ? 'Мешок с лутом — жми АТАКА' : 'Мешок с лутом — жми E';
+      hintEl.style.display = 'block';
+    } else if (target !== null) {
       const kind = world.placements[target].kind;
       hintEl.textContent = kind === 'rock'
         ? (controller.isTouch ? 'Камень — жми АТАКА' : 'Камень — бей ЛКМ')
@@ -465,6 +579,8 @@ declare global {
       build(on: boolean, kind?: string): void;
       structures(): number;
       ghost(): { kind: string; gx: number; gz: number; et: string | null; ok: boolean } | null;
+      hp(): number;
+      bags(): Array<{ id: number; x: number; z: number }>;
     };
   }
 }
@@ -494,4 +610,6 @@ window.__dbg = {
   },
   structures: () => buildState.all.size,
   ghost: () => ghostTarget,
+  hp: () => hp,
+  bags: () => Array.from(bagData.values()),
 };
