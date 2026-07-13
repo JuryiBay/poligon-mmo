@@ -193,7 +193,12 @@
     <button class="piece" data-kind="cupboard">🛡 Опорный<br><span>300 🪵</span></button>
     <button class="piece" data-kind="workbench">⚙ Верстак<br><span>100 🪵 50 🪨</span></button>
   </div>
+  <div id="build-help" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 168px);transform:translateX(-50%);display:none;font-size:11px;color:var(--fog);background:rgba(11,15,13,.7);border:1px solid #35443a;padding:5px 12px;text-align:center;line-height:1.7;max-width:92vw;">
+    <b style="color:#6fe07a">зелёные клетки</b> — куда встанет фундамент/потолок/станок · <b style="color:#ffd648">жёлтые рёбра</b> — куда встанет стена/проём/дверь<br>
+    пристройки к дому сами выравниваются по высоте · потолку нужны 2 стены · двери — проём
+  </div>
   <canvas id="map-canvas" width="640" height="640" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;max-width:min(88vw,88vh);max-height:min(88vw,88vh);border:2px solid #35443a;background:#0d181d;z-index:24;"></canvas>
+  <button id="btn-inv" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 620px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🎒 [TAB]</button>
   <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺 КАРТА [M]</button>
   <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨 КРАФТ [C]</button>
   <div id="craft-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);">
@@ -218,7 +223,8 @@
     .craft-item.can:hover { border-color: var(--rust); }
   </style>
   <style>
-    #build-bar .piece {
+    #build-bar .piece, .hslot, .craft-item, #craft-close { pointer-events: auto !important; }
+  #build-bar .piece {
       pointer-events: auto; font: inherit; font-size: 11px; line-height: 1.4;
       color: var(--paper); background: rgba(11,15,13,.7); border: 1px solid #35443a;
       padding: 7px 10px; cursor: pointer; text-align: center;

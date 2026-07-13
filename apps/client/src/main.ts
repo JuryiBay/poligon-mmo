@@ -226,7 +226,7 @@ let buildMode = false;
 let selectedPiece: StructKind = 'foundation';
 let ghost: THREE.Group | null = null;
 let ghostKey = '';
-let ghostTarget: { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean } | null = null;
+let ghostTarget: { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean; reason: string | null } | null = null;
 
 function toast(msg: string): void {
   toastEl.textContent = msg;
@@ -316,11 +316,28 @@ function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: E
 
   let gx: number, gz: number, et: EdgeType | null = null;
   if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door') {
-    const hx = Math.round(ax / CELL), hz = Math.round((az + 1) / CELL);
-    const vx = Math.round((ax + 1) / CELL), vz = Math.round(az / CELL);
-    const dh = Math.hypot(hx * CELL - ax, hz * CELL - 1 - az);
-    const dv = Math.hypot(vx * CELL - 1 - ax, vz * CELL - az);
-    if (dh <= dv) { et = 'h'; gx = hx; gz = hz; } else { et = 'v'; gx = vx; gz = vz; }
+    // магнит: перебираем рёбра вокруг прицела, валидные притягивают сильнее
+    const cgx = Math.round(ax / CELL), cgz = Math.round(az / CELL);
+    let best: { et: EdgeType; ex: number; ez: number } | null = null;
+    let bestScore = 1e9;
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        const cx = cgx + dx, cz = cgz + dz;
+        const cands: Array<{ et: EdgeType; ex: number; ez: number; px: number; pz: number }> = [
+          { et: 'h', ex: cx, ez: cz, px: cx * CELL, pz: cz * CELL - 1 },
+          { et: 'v', ex: cx, ez: cz, px: cx * CELL - 1, pz: cz * CELL },
+        ];
+        for (const c of cands) {
+          const d = Math.hypot(c.px - ax, c.pz - az);
+          if (d > 4.5) continue;
+          const valid = buildState.canPlace(selectedPiece, c.ex, c.ez, c.et) !== null;
+          const score = d + (valid ? 0 : 6);
+          if (score < bestScore) { bestScore = score; best = c; }
+        }
+      }
+    }
+    if (best) { et = best.et; gx = best.ex; gz = best.ez; }
+    else { et = 'h'; gx = cgx; gz = cgz; }
   } else {
     gx = Math.round(ax / CELL);
     gz = Math.round(az / CELL);
@@ -329,14 +346,93 @@ function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: E
   const center = structureCenter(selectedPiece, gx, gz, et);
   const claim = buildState.claimOwner(center.x, center.z);
   const zoneOk = claim === null || claim === myTag;
-  const ok = yPlace !== null && zoneOk && hasCost(inv, BUILD_COST[selectedPiece]);
+  const costOk = hasCost(inv, BUILD_COST[selectedPiece]);
+  const ok = yPlace !== null && zoneOk && costOk;
+  let reason: string | null = null;
+  if (!ok) {
+    if (!zoneOk) reason = 'чужая территория (Опорный пункт)';
+    else if (yPlace === null) reason = buildState.placeHint(selectedPiece, gx, gz, et);
+    else if (!costOk) reason = 'не хватает ресурсов';
+  }
   const y = yPlace ?? groundAt(ax, az) + 0.15;
-  return { kind: selectedPiece, gx, gz, et, ok, y };
+  return { kind: selectedPiece, gx, gz, et, ok, reason, y };
+}
+
+// подсветка точек снапа в режиме стройки
+const MAX_SNAP_SEG = 500;
+function makeSnapLines(color: string): THREE.LineSegments {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_SNAP_SEG * 6), 3));
+  const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+    color, transparent: true, opacity: 0.85, depthTest: false,
+  }));
+  l.frustumCulled = false;
+  l.visible = false;
+  l.renderOrder = 5;
+  world.scene.add(l);
+  return l;
+}
+const snapCells = makeSnapLines('#6fe07a');   // клетки (фундамент/потолок/станки)
+const snapEdges = makeSnapLines('#ffd648');   // рёбра (стены/проёмы/двери)
+let snapTimer = 0;
+
+function updateSnapGuides(dt: number): void {
+  if (!buildMode || !selfState) {
+    snapCells.visible = false;
+    snapEdges.visible = false;
+    return;
+  }
+  snapTimer -= dt;
+  if (snapTimer > 0) return;
+  snapTimer = 0.25;
+  const cellsPos = snapCells.geometry.attributes.position as THREE.BufferAttribute;
+  const edgesPos = snapEdges.geometry.attributes.position as THREE.BufferAttribute;
+  let ci = 0, ei = 0;
+  const pgx = Math.round(selfState.x / CELL), pgz = Math.round(selfState.z / CELL);
+  const R = 5;
+  const pushSeg = (attr: THREE.BufferAttribute, i: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) => {
+    attr.setXYZ(i * 2, x1, y1, z1);
+    attr.setXYZ(i * 2 + 1, x2, y2, z2);
+  };
+  for (let dx = -R; dx <= R; dx++) {
+    for (let dz = -R; dz <= R; dz++) {
+      const cx = pgx + dx, cz = pgz + dz;
+      if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door') {
+        for (const c of [
+          { et: 'h' as EdgeType, x1: cx * CELL - 1, z1: cz * CELL - 1, x2: cx * CELL + 1, z2: cz * CELL - 1 },
+          { et: 'v' as EdgeType, x1: cx * CELL - 1, z1: cz * CELL - 1, x2: cx * CELL - 1, z2: cz * CELL + 1 },
+        ]) {
+          const y = buildState.canPlace(selectedPiece, cx, cz, c.et);
+          if (y === null || ei >= MAX_SNAP_SEG - 2) continue;
+          pushSeg(edgesPos, ei++, c.x1, y + 0.06, c.z1, c.x2, y + 0.06, c.z2);
+          const mx = (c.x1 + c.x2) / 2, mz = (c.z1 + c.z2) / 2;
+          pushSeg(edgesPos, ei++, mx, y + 0.06, mz, mx, y + 0.5, mz);
+        }
+      } else {
+        const y = buildState.canPlace(selectedPiece, cx, cz, null);
+        if (y === null || ci >= MAX_SNAP_SEG - 4) continue;
+        const x1 = cx * CELL - 0.92, x2 = cx * CELL + 0.92;
+        const z1 = cz * CELL - 0.92, z2 = cz * CELL + 0.92;
+        const yy = y + 0.06;
+        pushSeg(cellsPos, ci++, x1, yy, z1, x2, yy, z1);
+        pushSeg(cellsPos, ci++, x2, yy, z1, x2, yy, z2);
+        pushSeg(cellsPos, ci++, x2, yy, z2, x1, yy, z2);
+        pushSeg(cellsPos, ci++, x1, yy, z2, x1, yy, z1);
+      }
+    }
+  }
+  snapCells.geometry.setDrawRange(0, ci * 2);
+  snapEdges.geometry.setDrawRange(0, ei * 2);
+  cellsPos.needsUpdate = true;
+  edgesPos.needsUpdate = true;
+  snapCells.visible = ci > 0;
+  snapEdges.visible = ei > 0;
 }
 
 function setBuildMode(on: boolean): void {
   buildMode = on;
   document.getElementById('build-bar')!.classList.toggle('on', on);
+  (document.getElementById('build-help') as HTMLElement).style.display = on ? 'block' : 'none';
   document.getElementById('btn-build')!.classList.toggle('on', on);
   if (!on && ghost) {
     world.scene.remove(ghost);
@@ -712,6 +808,7 @@ function toggleMap(): void {
   }
 }
 document.getElementById('btn-map')!.addEventListener('click', toggleMap);
+document.getElementById('btn-inv')!.addEventListener('click', toggleInvPanel);
 document.getElementById('btn-bomb')!.addEventListener('click', () => {
   if (invGet(inv, 'bomb') > 0) {
     const target = pickStruct();
@@ -789,10 +886,17 @@ document.getElementById('craft-close')!.addEventListener('click', () => {
 document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
   el.addEventListener('click', () => {
     const r = (el as HTMLElement).dataset.recipe;
-    if (r && el.classList.contains('can')) {
+    if (!r) return;
+    if (el.classList.contains('can')) {
       net.sendCraft(r);
       sfx.hitWood();
+      return;
     }
+    const recipe = RECIPES[r];
+    if (!recipe) return;
+    const benchOk = selfState ? buildState.benchNear(selfState.x, selfState.z) : false;
+    if (recipe.bench && !benchOk) floatText('⚙ нужен верстак рядом');
+    else floatText('не хватает ресурсов');
   });
 });
 document.querySelectorAll('#build-bar .piece').forEach((el) => {
@@ -930,6 +1034,7 @@ function frame(): void {
     kick *= Math.exp(-dt * 9);
 
     // призрак-чертёж в режиме стройки
+    updateSnapGuides(dt);
     if (buildMode) {
       const t2 = computeGhostTarget();
       if (t2) {
@@ -998,6 +1103,26 @@ function frame(): void {
   if (infoAccum > 0.5 && joined && selfState) {
     infoAccum = 0;
     const hintEl = document.getElementById('hint') as HTMLElement;
+    if (buildMode) {
+      if (ghostTarget?.reason) {
+        hintEl.textContent = '✕ ' + ghostTarget.reason;
+        hintEl.style.borderColor = '#c9503e';
+        hintEl.style.display = 'block';
+      } else if (ghostTarget?.ok) {
+        hintEl.textContent = (controller.isTouch ? 'АТАКА' : 'ЛКМ') + ' — поставить';
+        hintEl.style.borderColor = '#4fd8e8';
+        hintEl.style.display = 'block';
+      } else {
+        hintEl.style.display = 'none';
+      }
+      // онлайн/пинг обновляем, но подсказку стройки не перетираем
+      const night2 = nightK(serverNow) > 0.5;
+      infoEl.innerHTML =
+        `ПОЛИГОН‑7 · онлайн: ${remotes.count + 1}<br>` +
+        `пинг ${net.ping} мс · ${night2 ? '☾ ночь' : '☀ день'}`;
+      return;
+    }
+    hintEl.style.borderColor = '#35443a';
     const bagNear = nearestBag();
     const target = pickTarget();
     if (bagNear !== null) {

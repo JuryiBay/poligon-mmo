@@ -151,6 +151,50 @@ export class BuildState {
     return this.doors.get(BuildState.wKey(et, ex, ez));
   }
 
+  /** Соседний фундамент (для ровных пристроек). */
+  neighborFoundation(gx: number, gz: number): Structure | undefined {
+    return this.foundationAt(gx + 1, gz) ?? this.foundationAt(gx - 1, gz)
+      ?? this.foundationAt(gx, gz + 1) ?? this.foundationAt(gx, gz - 1);
+  }
+
+  /**
+   * Почему нельзя поставить (null = можно). Подсказка игроку;
+   * сервер всё равно валидирует через canPlace.
+   */
+  placeHint(kind: StructKind, gx: number, gz: number, et: EdgeType | null): string | null {
+    if (this.canPlace(kind, gx, gz, et) !== null) return null;
+    const fk = BuildState.fKey(gx, gz);
+    if (kind === 'foundation') {
+      if (this.foundationAt(gx, gz)) return 'клетка занята';
+      if (this.campfires.get(fk)) return 'занято костром';
+      if (Math.hypot(gx * CELL, gz * CELL) > WORLD_RADIUS - 2) return 'край мира';
+      const nb = this.neighborFoundation(gx, gz);
+      const { top, slope } = foundationSurvey(gx, gz);
+      if (nb && top - nb.y > 1.4) return 'рельеф выше пола пристройки';
+      if (!nb && slope > MAX_SLOPE) return 'слишком крутой склон';
+      return 'здесь нельзя строить';
+    }
+    if (kind === 'wall' || kind === 'doorway') {
+      if (et && this.wallAt(et, gx, gz)) return 'ребро занято';
+      return 'нужен фундамент — целься в его край';
+    }
+    if (kind === 'door') {
+      if (et && this.doorAt(et, gx, gz)) return 'дверь уже стоит';
+      return 'дверь ставится в дверной проём';
+    }
+    if (kind === 'ceiling') {
+      if (!this.foundationAt(gx, gz)) return 'нужен фундамент под потолком';
+      if (this.ceilings.get(fk)) return 'потолок уже есть';
+      return 'нужно минимум 2 стены на клетке';
+    }
+    if (this.campfires.get(fk) || this.cupboards.get(fk) || this.workbenches.get(fk)) return 'клетка занята';
+    if (kind === 'campfire' && this.foundationAt(gx, gz)) return 'на деревянном полу не жгут';
+    const { top, slope } = foundationSurvey(gx, gz);
+    if (slope > MAX_SLOPE && !this.foundationAt(gx, gz)) return 'слишком крутой склон';
+    if (top - 0.15 < 0.6) return 'слишком близко к воде';
+    return 'здесь нельзя поставить';
+  }
+
   /** Верстак рядом? (гейт крафта высокого тира) */
   benchNear(x: number, z: number): boolean {
     for (const w of this.workbenches.values()) {
@@ -236,13 +280,19 @@ export class BuildState {
       if (this.foundationAt(gx, gz)) return null;
       if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
       const { top, slope } = foundationSurvey(gx, gz);
-      if (slope > MAX_SLOPE) return null;
       const x = gx * CELL, z = gz * CELL;
       if (Math.hypot(x, z) > WORLD_RADIUS - 2) return null;
       const box: Aabb = { minX: x - 1, maxX: x + 1, minZ: z - 1, maxZ: z + 1 };
       for (const c of STATIC_COLLIDERS) if (intersects(box, c)) return null;
       // поляна стартовой базы-ориентира — не застраивать
       if (intersects(box, { minX: 1.3, maxX: 8.7, minZ: -0.7, maxZ: 6.7 })) return null;
+      // пристройка: наследуем высоту соседа — пол дома всегда ровный
+      const nb = this.neighborFoundation(gx, gz);
+      if (nb) {
+        if (top - nb.y > 1.4) return null; // рельеф торчит выше пола
+        return nb.y;
+      }
+      if (slope > MAX_SLOPE) return null;
       return top;
     }
 
