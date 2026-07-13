@@ -1,0 +1,70 @@
+// Сетевой слой клиента: подключение, синхронизация времени, отправка команд.
+import {
+  PROTOCOL_VERSION, type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd,
+} from '@p7/shared';
+
+export interface NetEvents {
+  onWelcome(id: string, players: NetPlayer[], serverTime: number): void;
+  onJoined(p: NetPlayer): void;
+  onLeft(id: string): void;
+  onSnap(time: number, last: number, players: NetPlayer[]): void;
+  onError(message: string): void;
+  onClose(): void;
+}
+
+export class Net {
+  private ws: WebSocket | null = null;
+  private timeOffset = 0; // serverTime - clientTime
+  ping = 0;
+
+  constructor(private events: NetEvents) {}
+
+  connect(name: string): void {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    this.ws = new WebSocket(`${proto}://${location.host}/ws`);
+    this.ws.onopen = () => {
+      this.send({ t: 'join', v: PROTOCOL_VERSION, name });
+      this.pingLoop();
+    };
+    this.ws.onmessage = (ev) => {
+      let msg: ServerMsg;
+      try { msg = JSON.parse(String(ev.data)) as ServerMsg; } catch { return; }
+      switch (msg.t) {
+        case 'welcome':
+          this.timeOffset = msg.time - Date.now();
+          this.events.onWelcome(msg.id, msg.players, msg.time);
+          break;
+        case 'joined': this.events.onJoined(msg.p); break;
+        case 'left': this.events.onLeft(msg.id); break;
+        case 'snap': this.events.onSnap(msg.time, msg.last, msg.players); break;
+        case 'pong': {
+          this.ping = Date.now() - msg.ts;
+          this.timeOffset = msg.time + this.ping / 2 - Date.now();
+          break;
+        }
+        case 'error': this.events.onError(msg.message); break;
+      }
+    };
+    this.ws.onclose = () => this.events.onClose();
+  }
+
+  private pingLoop(): void {
+    const timer = setInterval(() => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) { clearInterval(timer); return; }
+      this.send({ t: 'ping', ts: Date.now() });
+    }, 2000);
+  }
+
+  sendInputs(cmds: InputCmd[]): void {
+    if (cmds.length > 0) this.send({ t: 'input', cmds });
+  }
+
+  /** Текущее серверное время (для интерполяции и дня/ночи). */
+  serverNow(): number {
+    return Date.now() + this.timeOffset;
+  }
+
+  private send(msg: ClientMsg): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+}

@@ -1,0 +1,40 @@
+// Протокол клиент↔сервер (JSON поверх WebSocket; бинарный формат — позже).
+import type { InputCmd } from './sim.js';
+
+export const PROTOCOL_VERSION = 1;
+export const TICK_RATE = 30;         // Гц симуляции сервера
+export const SNAPSHOT_RATE = 15;     // Гц рассылки снапшотов
+export const INPUT_SEND_MS = 40;     // клиент шлёт пачки команд каждые N мс
+export const INTERP_DELAY_MS = 120;  // задержка интерполяции чужих игроков
+export const MAX_NAME_LEN = 24;
+
+export interface NetPlayer {
+  id: string;
+  name: string;
+  color: number;
+  x: number;
+  y: number;
+  z: number;
+  vy: number;        // нужно себе для реконсиляции предсказания
+  yaw: number;
+  grounded: boolean; // нужно себе для реконсиляции предсказания
+  moving: boolean;
+}
+
+export type ClientMsg =
+  | { t: 'join'; v: number; name: string }
+  | { t: 'input'; cmds: InputCmd[] }
+  | { t: 'ping'; ts: number };
+
+export type ServerMsg =
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[] }
+  | { t: 'joined'; p: NetPlayer }
+  | { t: 'left'; id: string }
+  | { t: 'snap'; time: number; last: number; players: NetPlayer[] }
+  | { t: 'pong'; ts: number; time: number }
+  | { t: 'error'; message: string };
+
+export function sanitizeName(raw: unknown): string {
+  const s = String(raw ?? '').replace(/[^\p{L}\p{N} _\-#]/gu, '').trim();
+  return (s || 'Гражданин').slice(0, MAX_NAME_LEN);
+}

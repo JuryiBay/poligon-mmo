@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0f0d">
+<title>ПОЛИГОН-7</title>
+<style>
+  :root { --rust: #e0622d; --paper: #e8e4d8; --fog: #9db3a4; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body {
+    background: #0b0f0d; color: var(--paper);
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  .crosshair {
+    position: absolute; top: 50%; left: 50%; width: 4px; height: 4px;
+    background: var(--paper); border-radius: 50%;
+    transform: translate(-50%, -50%); box-shadow: 0 0 5px rgba(0,0,0,.9);
+  }
+  .info {
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); left: 10px;
+    font-size: 11px; color: var(--fog); background: rgba(11,15,13,.55);
+    padding: 4px 8px; border-left: 2px solid var(--rust); line-height: 1.5;
+  }
+  /* стартовый экран */
+  #start {
+    position: fixed; inset: 0; z-index: 20; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; background: rgba(11,15,13,.88); text-align: center; padding: 20px;
+  }
+  #start h1 { font-size: clamp(34px, 9vw, 64px); letter-spacing: .04em; }
+  #start h1 b { color: var(--rust); }
+  #start p { color: var(--fog); font-size: 13px; max-width: 46ch; }
+  #start input {
+    background: #141b17; border: 1px solid #35443a; color: var(--paper);
+    font: inherit; font-size: 16px; padding: 10px 14px; text-align: center; width: 240px;
+  }
+  #start button {
+    background: var(--rust); border: none; color: #0b0f0d; font: inherit;
+    font-weight: 700; font-size: 16px; padding: 12px 34px; cursor: pointer;
+    letter-spacing: .1em;
+  }
+  #start button:active { transform: translateY(1px); }
+  /* тач-управление: скрыто везде, кроме тач-устройств (важно: !important,
+     иначе display:grid у .tbtn перебивает это правило) */
+  body:not(.touch) .touch-only { display: none !important; }
+  #joy {
+    position: absolute; width: 120px; height: 120px; border-radius: 50%;
+    border: 2px solid rgba(232,228,216,.35); background: rgba(11,15,13,.25);
+    display: none; pointer-events: none;
+  }
+  #joy .thumb {
+    position: absolute; top: 50%; left: 50%; width: 52px; height: 52px;
+    border-radius: 50%; background: rgba(232,228,216,.5);
+    transform: translate(-50%, -50%);
+  }
+  .tbtn {
+    position: absolute; pointer-events: auto; border-radius: 50%;
+    border: 2px solid rgba(232,228,216,.4); background: rgba(11,15,13,.45);
+    color: var(--paper); font: inherit; font-size: 11px; letter-spacing: .05em;
+    display: grid; place-items: center;
+  }
+  .tbtn:active, .tbtn.on { background: rgba(224,98,45,.55); border-color: var(--rust); }
+  #btn-jump { right: calc(env(safe-area-inset-right, 0px) + 24px); bottom: calc(env(safe-area-inset-bottom, 0px) + 88px); width: 74px; height: 74px; }
+  #btn-run  { right: calc(env(safe-area-inset-right, 0px) + 110px); bottom: calc(env(safe-area-inset-bottom, 0px) + 30px); width: 58px; height: 58px; }
+  #btn-set  { pointer-events: auto; position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 10px;
+    width: 38px; height: 38px; border-radius: 8px; border: 1px solid #35443a;
+    background: rgba(11,15,13,.55); color: var(--fog); font-size: 17px; display: grid; place-items: center; }
+  /* настройки */
+  #settings {
+    position: fixed; inset: 0; z-index: 30; display: none;
+    align-items: center; justify-content: center; background: rgba(11,15,13,.8);
+  }
+  #settings.open { display: flex; }
+  #settings .panel {
+    background: #141b17; border: 1px solid #35443a; padding: 22px 26px;
+    width: min(340px, 90vw); display: flex; flex-direction: column; gap: 16px;
+  }
+  #settings h2 { font-size: 15px; letter-spacing: .1em; color: var(--rust); }
+  #settings label { font-size: 12px; color: var(--fog); display: flex; flex-direction: column; gap: 6px; }
+  #settings input[type=range] { width: 100%; accent-color: var(--rust); }
+  #settings .row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--paper); }
+  #settings button { background: var(--rust); border: none; color: #0b0f0d; font: inherit; font-weight: 700; padding: 10px; cursor: pointer; }
+  #toast {
+    position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%);
+    background: rgba(11,15,13,.85); border: 1px solid var(--rust); color: var(--paper);
+    padding: 10px 18px; font-size: 14px; display: none; z-index: 40; text-align: center;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="crosshair"></div>
+  <div class="info" id="info">ПОЛИГОН‑7 · подключение…</div>
+  <div id="joy" class="touch-only"><div class="thumb"></div></div>
+  <button id="btn-jump" class="tbtn touch-only">ПРЫЖОК</button>
+  <button id="btn-run" class="tbtn touch-only">БЕГ</button>
+  <button id="btn-set">⚙</button>
+</div>
+
+<div id="start">
+  <h1>ПОЛИГОН<b>‑7</b></h1>
+  <p>Секретный советский полигон в тайге. Выживи. Построй. Удержи.<br>
+     ПК: WASD + мышь, Shift — бег, Space — прыжок.<br>
+     Телефон: левый палец — джойстик, правый — камера.</p>
+  <input id="name" maxlength="24" placeholder="Позывной" autocomplete="off">
+  <button id="play">ВЫСАДИТЬСЯ</button>
+</div>
+
+<div id="settings">
+  <div class="panel">
+    <h2>УПРАВЛЕНИЕ</h2>
+    <label>Чувствительность камеры: <span id="sens-val"></span>
+      <input type="range" id="sens" min="0.3" max="3" step="0.1">
+    </label>
+    <div class="row"><span>Инверсия Y</span><input type="checkbox" id="invy"></div>
+    <button id="set-close">ГОТОВО</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

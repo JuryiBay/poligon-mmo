@@ -1,0 +1,114 @@
+// ПОЛИГОН-7: сервер. Статика клиента + WebSocket-игра на одном порту.
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { WebSocketServer, WebSocket } from 'ws';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import {
+  TICK_RATE, SNAPSHOT_RATE, PROTOCOL_VERSION, sanitizeName,
+  type ClientMsg, type ServerMsg,
+} from '@p7/shared';
+import { Game } from './game.js';
+
+const PORT = Number(process.env.PORT ?? 8790);
+const HOST = process.env.HOST ?? '0.0.0.0';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const clientDist = path.resolve(__dirname, '../../client/dist');
+
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
+
+if (existsSync(clientDist)) {
+  await app.register(fastifyStatic, { root: clientDist });
+} else {
+  app.log.warn(`клиент не собран (${clientDist} нет) — отдаю только WS`);
+}
+app.get('/healthz', async () => ({ ok: true, players: game.players.size }));
+
+const game = new Game();
+const sockets = new Map<string, WebSocket>();
+
+function send(ws: WebSocket, msg: ServerMsg): void {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+function broadcast(msg: ServerMsg, exceptId?: string): void {
+  const raw = JSON.stringify(msg);
+  for (const [id, ws] of sockets) {
+    if (id !== exceptId && ws.readyState === WebSocket.OPEN) ws.send(raw);
+  }
+}
+
+const wss = new WebSocketServer({ server: app.server, path: '/ws' });
+
+wss.on('connection', (ws) => {
+  const id = randomUUID();
+  let joined = false;
+
+  ws.on('message', (data) => {
+    let msg: ClientMsg;
+    try {
+      msg = JSON.parse(String(data)) as ClientMsg;
+    } catch {
+      return;
+    }
+    if (msg.t === 'join' && !joined) {
+      if (msg.v !== PROTOCOL_VERSION) {
+        send(ws, { t: 'error', message: 'Версия клиента устарела — обнови страницу' });
+        ws.close();
+        return;
+      }
+      const player = game.addPlayer(id, sanitizeName(msg.name), Math.random());
+      if (!player) {
+        send(ws, { t: 'error', message: 'Сервер полон' });
+        ws.close();
+        return;
+      }
+      joined = true;
+      sockets.set(id, ws);
+      send(ws, { t: 'welcome', id, time: Date.now(), players: game.snapshotPlayers() });
+      const [me] = game.snapshotPlayers().filter((p) => p.id === id);
+      broadcast({ t: 'joined', p: me }, id);
+      app.log.info({ id, name: player.name }, 'игрок вошёл');
+    } else if (msg.t === 'input' && joined) {
+      game.queueInputs(id, msg.cmds);
+    } else if (msg.t === 'ping') {
+      send(ws, { t: 'pong', ts: msg.ts, time: Date.now() });
+    }
+  });
+
+  ws.on('close', () => {
+    if (joined) {
+      game.removePlayer(id);
+      sockets.delete(id);
+      broadcast({ t: 'left', id });
+      app.log.info({ id }, 'игрок вышел');
+    }
+  });
+  ws.on('error', (err) => app.log.warn({ err }, 'ws error'));
+});
+
+// Игровой цикл: симуляция TICK_RATE Гц, снапшоты SNAPSHOT_RATE Гц.
+let lastTick = process.hrtime.bigint();
+let snapAccum = 0;
+setInterval(() => {
+  const now = process.hrtime.bigint();
+  const dt = Number(now - lastTick) / 1e9;
+  lastTick = now;
+  game.tick(dt);
+
+  snapAccum += dt;
+  if (snapAccum >= 1 / SNAPSHOT_RATE) {
+    snapAccum = 0;
+    const players = game.snapshotPlayers();
+    const time = Date.now();
+    for (const [pid, ws] of sockets) {
+      const p = game.players.get(pid);
+      send(ws, { t: 'snap', time, last: p?.lastSeq ?? 0, players });
+    }
+  }
+}, 1000 / TICK_RATE);
+
+await app.listen({ port: PORT, host: HOST });
+app.log.info(`ПОЛИГОН-7 сервер: http://${HOST}:${PORT}`);

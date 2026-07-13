@@ -1,0 +1,88 @@
+// Симуляция движения игрока. Чистая функция: одинаково исполняется
+// на сервере (авторитарно) и на клиенте (предсказание + реконсиляция).
+import { terrainH, WORLD_RADIUS, MIN_FLOOR } from './world.js';
+
+export const WALK_SPEED = 4.5;   // м/с
+export const RUN_SPEED = 7.0;    // м/с
+export const GRAVITY = 22;       // м/с²
+export const JUMP_VEL = 7.5;     // м/с
+export const EYE_HEIGHT = 1.62;  // камера над ногами, м
+export const MAX_CMD_DT = 0.05;  // максимум времени в одной команде, с
+export const MAX_PITCH = 1.45;   // рад
+
+export interface PlayerState {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  yaw: number;
+  pitch: number;
+  grounded: boolean;
+}
+
+export interface InputCmd {
+  seq: number;
+  mx: number;   // -1..1 вправо
+  my: number;   // -1..1 вперёд
+  yaw: number;
+  pitch: number;
+  jump: boolean;
+  run: boolean;
+  dt: number;   // секунды
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+export function groundAt(x: number, z: number): number {
+  return Math.max(terrainH(x, z), MIN_FLOOR);
+}
+
+/** Один шаг симуляции. Возвращает НОВОЕ состояние (вход не мутируется). */
+export function simStep(s: PlayerState, c: InputCmd): PlayerState {
+  const dt = clamp(c.dt, 0.001, MAX_CMD_DT);
+  const yaw = Number.isFinite(c.yaw) ? c.yaw : s.yaw;
+  const pitch = clamp(Number.isFinite(c.pitch) ? c.pitch : s.pitch, -MAX_PITCH, MAX_PITCH);
+
+  let mx = clamp(Number.isFinite(c.mx) ? c.mx : 0, -1, 1);
+  let my = clamp(Number.isFinite(c.my) ? c.my : 0, -1, 1);
+  const len = Math.hypot(mx, my);
+  if (len > 1) { mx /= len; my /= len; }
+
+  const speed = c.run ? RUN_SPEED : WALK_SPEED;
+  // three.js: yaw=0 смотрит в -Z
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  let nx = s.x + (fx * my + rx * mx) * speed * dt;
+  let nz = s.z + (fz * my + rz * mx) * speed * dt;
+
+  const r = Math.hypot(nx, nz);
+  if (r > WORLD_RADIUS) { nx *= WORLD_RADIUS / r; nz *= WORLD_RADIUS / r; }
+
+  let vy = s.vy;
+  let grounded = s.grounded;
+  if (c.jump && grounded) { vy = JUMP_VEL; grounded = false; }
+  vy -= GRAVITY * dt;
+  let ny = s.y + vy * dt;
+
+  const floor = groundAt(nx, nz);
+  if (ny <= floor) { ny = floor; vy = 0; grounded = true; }
+  else if (ny > floor + 0.002) { grounded = false; }
+
+  return { x: nx, y: ny, z: nz, vy, yaw, pitch, grounded };
+}
+
+/** Проверка команды с клиента: сервер не верит ничему. */
+export function isValidCmd(c: unknown): c is InputCmd {
+  if (typeof c !== 'object' || c === null) return false;
+  const o = c as Record<string, unknown>;
+  return (
+    typeof o.seq === 'number' && Number.isFinite(o.seq) &&
+    typeof o.mx === 'number' && Number.isFinite(o.mx) &&
+    typeof o.my === 'number' && Number.isFinite(o.my) &&
+    typeof o.yaw === 'number' && Number.isFinite(o.yaw) &&
+    typeof o.pitch === 'number' && Number.isFinite(o.pitch) &&
+    typeof o.jump === 'boolean' &&
+    typeof o.run === 'boolean' &&
+    typeof o.dt === 'number' && Number.isFinite(o.dt) && o.dt > 0 && o.dt <= 1
+  );
+}

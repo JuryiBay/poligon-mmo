@@ -1,0 +1,12 @@
+{
+  "name": "poligon7",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r build && pnpm -r test",
+    "dev:server": "pnpm --filter @p7/server dev",
+    "dev:client": "pnpm --filter @p7/client dev",
+    "start": "node apps/server/dist/index.js"
+  }
+}

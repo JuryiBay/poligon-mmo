@@ -1,0 +1,19 @@
+{
+  "name": "@p7/client",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "test": "echo 'client: e2e через Playwright' "
+  },
+  "dependencies": {
+    "@p7/shared": "workspace:*",
+    "three": "^0.166.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.166.0",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.0"
+  }
+}

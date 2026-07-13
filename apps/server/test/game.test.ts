@@ -1,0 +1,102 @@
+import { describe, expect, test } from 'vitest';
+import { WALK_SPEED, RUN_SPEED, type InputCmd } from '@p7/shared';
+import { Game } from '../src/game.js';
+
+const cmd = (seq: number, over: Partial<InputCmd> = {}): InputCmd => ({
+  seq, mx: 0, my: 1, yaw: 0, pitch: 0, jump: false, run: false, dt: 1 / 30, ...over,
+});
+
+describe('Game', () => {
+  test('игрок добавляется и попадает в снапшот', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Тест', 0.5);
+    expect(p).not.toBeNull();
+    const snap = g.snapshotPlayers();
+    expect(snap).toHaveLength(1);
+    expect(snap[0].name).toBe('Тест');
+    expect(Number.isFinite(snap[0].x)).toBe(true);
+  });
+
+  test('команды двигают игрока по тикам', () => {
+    const g = new Game();
+    g.addPlayer('a', 'Т', 0.5);
+    const before = g.snapshotPlayers()[0];
+    g.queueInputs('a', [cmd(1), cmd(2), cmd(3)]);
+    g.tick(0.1);
+    const after = g.snapshotPlayers()[0];
+    const dist = Math.hypot(after.x - before.x, after.z - before.z);
+    expect(dist).toBeGreaterThan(0.05);
+    expect(after.moving).toBe(true);
+  });
+
+  test('антиспидхак: поток команд не даёт двигаться быстрее реального времени', () => {
+    const g = new Game();
+    g.addPlayer('a', 'Ч', 0.5);
+    const before = g.snapshotPlayers()[0];
+    // читер прислал 3 секунды «движения бегом» одной пачкой
+    for (let batch = 0; batch < 5; batch++) {
+      const cmds = Array.from({ length: 20 }, (_, i) =>
+        cmd(batch * 20 + i + 1, { run: true, dt: 0.03 }));
+      g.queueInputs('a', cmds);
+    }
+    g.tick(0.1); // а реально прошло 0.1 c
+    const after = g.snapshotPlayers()[0];
+    const dist = Math.hypot(after.x - before.x, after.z - before.z);
+    // максимум скорости бега за (0.1 c * допуск 1.15 + стартовый бюджет 0)
+    expect(dist).toBeLessThanOrEqual(RUN_SPEED * 0.1 * 1.15 + RUN_SPEED * 0.03 + 0.01);
+  });
+
+  test('накопленный бюджет ограничен потолком', () => {
+    const g = new Game();
+    g.addPlayer('a', 'Ж', 0.5);
+    // игрок долго стоял (копил бюджет) — потом прислал огромную пачку
+    for (let i = 0; i < 100; i++) g.tick(0.1); // 10 секунд простоя
+    const before = g.snapshotPlayers()[0];
+    const cmds = Array.from({ length: 20 }, (_, i) => cmd(i + 1, { run: true, dt: 0.05 }));
+    g.queueInputs('a', cmds);
+    g.tick(0.033);
+    const after = g.snapshotPlayers()[0];
+    const dist = Math.hypot(after.x - before.x, after.z - before.z);
+    // не больше, чем RUN_SPEED * (потолок бюджета 0.5 + тик)
+    expect(dist).toBeLessThanOrEqual(RUN_SPEED * (0.5 + 0.05) + 0.01);
+  });
+
+  test('мусорные команды игнорируются', () => {
+    const g = new Game();
+    g.addPlayer('a', 'М', 0.5);
+    const before = g.snapshotPlayers()[0];
+    g.queueInputs('a', [
+      { hack: true }, null, 42, 'строка',
+      { ...cmd(1), mx: NaN }, { ...cmd(2), dt: -5 },
+    ] as unknown[]);
+    g.tick(0.1);
+    const after = g.snapshotPlayers()[0];
+    expect(after.x).toBe(before.x);
+    expect(after.z).toBe(before.z);
+  });
+
+  test('lastSeq растёт, удаление игрока работает', () => {
+    const g = new Game();
+    g.addPlayer('a', 'У', 0.5);
+    g.queueInputs('a', [cmd(1), cmd(2)]);
+    g.tick(0.5);
+    expect(g.players.get('a')!.lastSeq).toBe(2);
+    g.removePlayer('a');
+    expect(g.snapshotPlayers()).toHaveLength(0);
+  });
+
+  test('скорость ходьбы за секунду близка к WALK_SPEED', () => {
+    const g = new Game();
+    g.addPlayer('a', 'С', 0.5);
+    const before = g.snapshotPlayers()[0];
+    let seq = 0;
+    for (let tick = 0; tick < 30; tick++) {
+      g.queueInputs('a', [cmd(++seq, { dt: 1 / 30 })]);
+      g.tick(1 / 30);
+    }
+    const after = g.snapshotPlayers()[0];
+    const dist = Math.hypot(after.x - before.x, after.z - before.z);
+    expect(dist).toBeGreaterThan(WALK_SPEED * 0.75);
+    expect(dist).toBeLessThan(WALK_SPEED * 1.25);
+  });
+});
