@@ -1,21 +1,23 @@
 // Мир ПОЛИГОН-7: детерминированный рельеф и расстановка объектов.
 // Один и тот же код исполняется на сервере (коллизии, спавн) и клиенте (рендер).
 
-export const WORLD_RADIUS = 160;     // радиус игровой зоны, м
-export const ISLAND_RADIUS = 150;    // радиус суши
+export const WORLD_RADIUS = 500;     // радиус игровой зоны, м (площадь ×11 от прежней)
+export const ISLAND_RADIUS = 480;    // радиус суши
 export const WATER_LEVEL = 0.55;     // уровень воды, м
 export const MIN_FLOOR = 0.35;       // ниже не заходим (брод у берега)
 
-/** Рельеф большого острова: центральное плато, холмы, распадки, пляжи. */
+/** Рельеф огромного острова: нагорье, гряды холмов, долины, длинные пляжи. */
 export function terrainH(x: number, z: number): number {
   const r = Math.sqrt(x * x + z * z);
   const base = Math.max(-0.45, 1 - r / ISLAND_RADIUS);
   const hills =
-    Math.sin(x * 0.045) * Math.cos(z * 0.05) * 2.4 +
-    Math.sin(x * 0.09 + z * 0.07) * 1.5 +
-    Math.sin(x * 0.021 - z * 0.026) * 1.8;
-  const detail = Math.sin(x * 0.3) * Math.cos(z * 0.28) * 0.4;
-  return base * 9 + (hills + detail) * Math.max(0, base + 0.1) * 1.35;
+    Math.sin(x * 0.015) * Math.cos(z * 0.017) * 3.6 +
+    Math.sin(x * 0.031 + z * 0.024) * 2.2 +
+    Math.sin(x * 0.0072 - z * 0.0088) * 3.0;
+  const detail =
+    Math.sin(x * 0.09 + z * 0.07) * 0.7 +
+    Math.sin(x * 0.3) * Math.cos(z * 0.28) * 0.35;
+  return base * 13 + (hills + detail) * Math.max(0, base + 0.1) * 1.4;
 }
 
 /** Детерминированный PRNG (mulberry32) — одинаковый мир у всех. */
@@ -44,7 +46,7 @@ export interface Placement {
 export const WORLD_SEED = 7;
 
 /** Расстановка деревьев и валунов. Позже станет источником нод добычи. */
-export const SNOW_Z = -60; // севернее — снега
+export const SNOW_Z = -180; // севернее — снега
 
 export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
   const rng = makeRng(seed);
@@ -53,9 +55,9 @@ export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
     (Math.abs(x - 5) < 7 && Math.abs(z - 3) < 7) ||   // поляна базы-ориентира
     (Math.abs(x + 13) < 5 && Math.abs(z + 9) < 5);    // поляна вышки
 
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 6500; i++) {
     const a = rng() * Math.PI * 2;
-    const r = 10 + rng() * 132;
+    const r = 10 + rng() * 455;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     const s = 0.8 + rng() * 1.0;
@@ -66,9 +68,9 @@ export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
     const snowy = z < SNOW_Z && y > 1.2;
     out.push({ kind: snowy ? 'pineSnow' : 'pine', x, z, y, scale: s, rot });
   }
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 1200; i++) {
     const a = rng() * Math.PI * 2;
-    const r = 8 + rng() * 135;
+    const r = 8 + rng() * 460;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     const s = 0.4 + rng() * 1.2;
@@ -79,16 +81,16 @@ export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
     out.push({ kind: 'rock', x, z, y, scale: s, rot });
   }
   // ягодные кусты — еда; в снегах не растут
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < 1600; i++) {
     const a = rng() * Math.PI * 2;
-    const r = 10 + rng() * 128;
+    const r = 10 + rng() * 440;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     const s = 0.6 + rng() * 0.5;
     const rot = rng() * Math.PI * 2;
     if (clear(x, z)) continue;
     const y = terrainH(x, z);
-    if (y < 0.8 || z < -40) continue;
+    if (y < 0.8 || z < -120) continue;
     out.push({ kind: 'bush', x, z, y, scale: s, rot });
   }
   return out;
@@ -184,13 +186,13 @@ export function nodeYield(kind: PlacementKind): { res: ResourceKind; amount: num
 
 /** Точка спавна: южный берег (низкий, безопасный). */
 export function findSpawn(rand: number): { x: number; y: number; z: number } {
-  for (let i = 0; i < 128; i++) {
+  for (let i = 0; i < 200; i++) {
     const a = Math.PI / 2 + ((rand * 977 + i * 37) % 100) / 100 - 0.5; // юг ±0.5 рад
-    const r = 128 + ((rand * 131 + i * 17) % 180) / 10;                // 128..146 м
+    const r = 408 + ((rand * 131 + i * 17) % 550) / 10;                // 408..463 м
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     const y = terrainH(x, z);
     if (y > 0.6 && y < 1.8) return { x, y, z };
   }
-  return { x: 0, y: terrainH(0, 138), z: 138 };
+  return { x: 0, y: terrainH(0, 440), z: 440 };
 }

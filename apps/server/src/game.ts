@@ -1,7 +1,7 @@
 // Игровая комната: авторитарная симуляция всех игроков.
 import {
   simStep, isValidCmd, findSpawn, generatePlacements, nodeMaxHp, nodeYield,
-  structureCenter, BuildState, nightK,
+  structureCenter, BuildState, nightK, structMaxHp, tokenTag,
   invGet, invAdd, hasCost, applyCost, RECIPES, TOOLS, isToolId,
   MAX_CMD_DT, HARVEST_RANGE, HARVEST_COOLDOWN_MS, NODE_RESPAWN_MS,
   BUILD_COST, BUILD_RANGE, BUILD_COOLDOWN_MS,
@@ -192,7 +192,8 @@ export class Game {
     { s: Structure; inv: Inventory } | null {
     const p = this.players.get(playerId);
     if (!p) return null;
-    if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling' && kind !== 'campfire') return null;
+    if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling'
+      && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
@@ -207,9 +208,20 @@ export class Game {
     const y = this.build.canPlace(kind as StructKind, gx, gz, edge as EdgeType | null);
     if (y === null) return null;
 
+    // зона чужого «Опорного пункта» — строить нельзя
+    const myTag = tokenTag(p.token);
+    const claim = this.build.claimOwner(center.x, center.z);
+    if (claim !== null && claim !== myTag) return null;
+
     p.lastBuildAt = now;
     p.inv = applyCost(p.inv, cost);
-    const s: Structure = { id: ++this.structSeq, kind: kind as StructKind, gx, gz, et: edge as EdgeType | null, y };
+    const s: Structure = {
+      id: ++this.structSeq, kind: kind as StructKind, gx, gz,
+      et: edge as EdgeType | null, y,
+      hp: structMaxHp(kind as StructKind),
+      open: kind === 'door' ? false : undefined,
+      ownerTag: myTag,
+    };
     this.build.add(s);
     return { s, inv: p.inv };
   }
@@ -435,6 +447,37 @@ export class Game {
 
   listBags(): LootBag[] {
     return Array.from(this.bags.values()).map(({ expiresAt: _e, ...b }) => b);
+  }
+
+  /** Дверь: открыть/закрыть может только владелец. */
+  use(playerId: string, id: unknown): { id: number; open: boolean } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof id !== 'number') return null;
+    const st = this.build.all.get(id);
+    if (!st || st.kind !== 'door') return null;
+    if ((st.ownerTag ?? '') !== tokenTag(p.token)) return null;
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > 3) return null;
+    this.build.setOpen(id, !st.open);
+    return { id, open: !!st.open };
+  }
+
+  /** Удар по постройке: рейд. Урон зависит от инструмента. */
+  smash(playerId: string, id: unknown, now: number):
+    { id: number; hp: number; max: number; gone: boolean } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof id !== 'number') return null;
+    if (now - p.lastMeleeAt < MELEE_COOLDOWN_MS) return null;
+    const st = this.build.all.get(id);
+    if (!st) return null;
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > 3.6) return null;
+    p.lastMeleeAt = now;
+    const dmg = p.tool === 'axe' ? 8 : p.tool === 'spear' ? 4 : 2;
+    st.hp = Math.max(0, st.hp - dmg);
+    const gone = st.hp <= 0;
+    if (gone) this.build.remove(id);
+    return { id, hp: st.hp, max: structMaxHp(st.kind), gone };
   }
 
   /** Вернуть id нод, возродившихся к моменту now. */

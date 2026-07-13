@@ -1,7 +1,7 @@
 // Персистентность: SQLite (better-sqlite3, синхронный — идеально для тика).
 // На Railway хранится на volume (/data), локально — файл рядом.
 import Database from 'better-sqlite3';
-import { invGet, type Inventory, type Structure, type StructKind, type EdgeType } from '@p7/shared';
+import { invGet, structMaxHp, type Inventory, type Structure, type StructKind, type EdgeType } from '@p7/shared';
 
 export class Db {
   private db: Database.Database;
@@ -27,15 +27,18 @@ export class Db {
         y REAL NOT NULL
       );
     `);
-    // миграция: полный инвентарь как JSON (wood/stone-колонки — наследие среза 1)
-    try { this.db.exec('ALTER TABLE players ADD COLUMN inv_json TEXT'); } catch { /* уже есть */ }
+    // миграции
+    try { this.db.exec('ALTER TABLE players ADD COLUMN inv_json TEXT'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE structures ADD COLUMN hp REAL'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE structures ADD COLUMN open INTEGER DEFAULT 0'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE structures ADD COLUMN owner TEXT'); } catch { /* есть */ }
     this.upsertPlayer = this.db.prepare(`
       INSERT INTO players (token, wood, stone, inv_json, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone,
         inv_json = excluded.inv_json, updated_at = excluded.updated_at
     `);
     this.insertStruct = this.db.prepare(
-      'INSERT OR IGNORE INTO structures (id, kind, gx, gz, et, y) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT OR IGNORE INTO structures (id, kind, gx, gz, et, y, hp, open, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
   }
 
@@ -57,12 +60,20 @@ export class Db {
   }
 
   saveStructure(s: Structure): void {
-    this.insertStruct.run(s.id, s.kind, s.gx, s.gz, s.et, s.y);
+    this.insertStruct.run(s.id, s.kind, s.gx, s.gz, s.et, s.y, s.hp, s.open ? 1 : 0, s.ownerTag ?? '');
+  }
+
+  updateStructure(id: number, hp: number, open: boolean): void {
+    this.db.prepare('UPDATE structures SET hp = ?, open = ? WHERE id = ?').run(hp, open ? 1 : 0, id);
+  }
+
+  deleteStructure(id: number): void {
+    this.db.prepare('DELETE FROM structures WHERE id = ?').run(id);
   }
 
   loadStructures(): Structure[] {
-    const rows = this.db.prepare('SELECT id, kind, gx, gz, et, y FROM structures ORDER BY id').all() as
-      Array<{ id: number; kind: string; gx: number; gz: number; et: string | null; y: number }>;
+    const rows = this.db.prepare('SELECT id, kind, gx, gz, et, y, hp, open, owner FROM structures ORDER BY id').all() as
+      Array<{ id: number; kind: string; gx: number; gz: number; et: string | null; y: number; hp: number | null; open: number | null; owner: string | null }>;
     return rows.map((r) => ({
       id: r.id,
       kind: r.kind as StructKind,
@@ -70,6 +81,9 @@ export class Db {
       gz: r.gz,
       et: (r.et as EdgeType | null) ?? null,
       y: r.y,
+      hp: r.hp ?? structMaxHp(r.kind as StructKind),
+      open: r.kind === 'door' ? !!r.open : undefined,
+      ownerTag: r.owner ?? '',
     }));
   }
 

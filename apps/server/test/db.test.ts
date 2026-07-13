@@ -23,20 +23,29 @@ describe('Db', () => {
     db2.close();
   });
 
-  test('постройки переживают переоткрытие базы', () => {
+  test('постройки переживают переоткрытие базы (hp/двери/владелец)', () => {
     const file = tmpDb();
     const db1 = new Db(file);
     const list: Structure[] = [
-      { id: 1, kind: 'foundation', gx: 10, gz: 10, et: null, y: 2.5 },
-      { id: 2, kind: 'wall', gx: 10, gz: 10, et: 'h', y: 2.5 },
-      { id: 3, kind: 'doorway', gx: 10, gz: 11, et: 'h', y: 2.5 },
+      { id: 1, kind: 'foundation', gx: 10, gz: 10, et: null, y: 2.5, hp: 500, ownerTag: 'aabbccdd' },
+      { id: 2, kind: 'wall', gx: 10, gz: 10, et: 'h', y: 2.5, hp: 137, ownerTag: 'aabbccdd' },
+      { id: 3, kind: 'door', gx: 10, gz: 11, et: 'h', y: 2.5, hp: 200, open: true, ownerTag: 'aabbccdd' },
     ];
     for (const s of list) db1.saveStructure(s);
     db1.saveStructure(list[0]); // дубликат id — игнорируется
+    db1.updateStructure(2, 90, false); // стену побили
     db1.close();
 
     const db2 = new Db(file);
-    expect(db2.loadStructures()).toEqual(list);
+    const loaded = db2.loadStructures();
+    expect(loaded).toHaveLength(3);
+    expect(loaded[0]).toMatchObject({ id: 1, kind: 'foundation', hp: 500, ownerTag: 'aabbccdd' });
+    expect(loaded[0].open).toBeUndefined();
+    expect(loaded[1]).toMatchObject({ id: 2, hp: 90 });
+    expect(loaded[2]).toMatchObject({ id: 3, kind: 'door', open: true });
+    // разрушение
+    db2.deleteStructure(2);
+    expect(db2.loadStructures()).toHaveLength(2);
     db2.close();
   });
 });

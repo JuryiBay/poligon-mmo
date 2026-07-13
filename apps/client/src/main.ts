@@ -4,7 +4,7 @@ import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
   BuildState, BUILD_COST, CELL, groundAt, terrainH,
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
-  invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS,
+  invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS, tokenTag, structureCenter, WORLD_RADIUS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
@@ -34,7 +34,7 @@ if (shadows) {
 
 const world = new World(shadows);
 const remotes = new RemotePlayers(world.scene, shadows);
-const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 900);
+const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 1800);
 camera.rotation.order = 'YXZ';
 world.scene.add(camera);
 
@@ -192,6 +192,7 @@ function updateHpHud(): void {
 
 // стройка
 const buildState = new BuildState();
+let myTag = '';
 let buildMode = false;
 let selectedPiece: StructKind = 'foundation';
 let ghost: THREE.Group | null = null;
@@ -265,7 +266,7 @@ function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: E
   const az = selfState.z + fz * dist;
 
   let gx: number, gz: number, et: EdgeType | null = null;
-  if (selectedPiece === 'wall' || selectedPiece === 'doorway') {
+  if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door') {
     const hx = Math.round(ax / CELL), hz = Math.round((az + 1) / CELL);
     const vx = Math.round((ax + 1) / CELL), vz = Math.round(az / CELL);
     const dh = Math.hypot(hx * CELL - ax, hz * CELL - 1 - az);
@@ -276,7 +277,10 @@ function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: E
     gz = Math.round(az / CELL);
   }
   const yPlace = buildState.canPlace(selectedPiece, gx, gz, et);
-  const ok = yPlace !== null && hasCost(inv, BUILD_COST[selectedPiece]);
+  const center = structureCenter(selectedPiece, gx, gz, et);
+  const claim = buildState.claimOwner(center.x, center.z);
+  const zoneOk = claim === null || claim === myTag;
+  const ok = yPlace !== null && zoneOk && hasCost(inv, BUILD_COST[selectedPiece]);
   const y = yPlace ?? groundAt(ax, az) + 0.15;
   return { kind: selectedPiece, gx, gz, et, ok, y };
 }
@@ -298,6 +302,35 @@ function selectPiece(kind: StructKind): void {
   document.querySelectorAll('#build-bar .piece').forEach((el) => {
     el.classList.toggle('sel', (el as HTMLElement).dataset.kind === kind);
   });
+}
+
+/** Ближайшая постройка в радиусе удара и конусе взгляда (для сноса/рейда). */
+function pickStruct(): number | null {
+  if (!selfState) return null;
+  const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
+  let best: number | null = null, bestDot = 0.35;
+  for (const st of buildState.all.values()) {
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    const dx = c.x - selfState.x, dz = c.z - selfState.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 3.2 || dist < 0.01) continue;
+    const dot = (dx / dist) * fx + (dz / dist) * fz;
+    if (dot > bestDot) { bestDot = dot; best = st.id; }
+  }
+  return best;
+}
+
+/** Своя дверь рядом (для E). */
+function nearestDoor(): number | null {
+  if (!selfState) return null;
+  let best: number | null = null, bd = 2.6;
+  for (const st of buildState.all.values()) {
+    if (st.kind !== 'door') continue;
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    const d = Math.hypot(c.x - selfState.x, c.z - selfState.z);
+    if (d < bd) { bd = d; best = st.id; }
+  }
+  return best;
 }
 
 /** Ближайшая живая нода в радиусе удара и в конусе взгляда. */
@@ -421,6 +454,20 @@ const net = new Net({
   },
   onBag(bag) { addBag(bag); },
   onBagGone(id) { removeBag(id); },
+  onDoorState(id, open) {
+    buildState.setOpen(id, open);
+    const st = buildState.all.get(id);
+    if (st) structMeshes.setOpen(st);
+    sfx.hitWood();
+  },
+  onStructHp(_id, hpLeft, max) {
+    floatText(`🧱 ${Math.ceil(hpLeft)}/${max}`);
+  },
+  onStructGone(id) {
+    buildState.remove(id);
+    structMeshes.remove(id);
+    sfx.fall();
+  },
   onVitals(v) {
     vitals = v;
     updateVitalsHud();
@@ -493,9 +540,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyE' && joined) {
     const bagId = nearestBag();
+    const doorId = nearestDoor();
     if (bagId !== null) { net.sendLoot(bagId); sfx.loot(); }
+    else if (doorId !== null) { net.sendUse(doorId); sfx.hitWood(); }
     else if (nearWater()) { net.sendDrink(); sfx.loot(); }
   }
+  if (e.code === 'KeyM' && joined) toggleMap();
   if (e.code === 'KeyF' && joined && invGet(inv, 'berries') > 0) {
     net.sendEat();
     sfx.loot();
@@ -503,6 +553,7 @@ window.addEventListener('keydown', (e) => {
   if (buildMode) {
     const map: Record<string, StructKind> = {
       Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling', Digit5: 'campfire',
+      Digit6: 'door', Digit7: 'cupboard',
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {
@@ -510,6 +561,71 @@ window.addEventListener('keydown', (e) => {
     if (toolMap[e.code]) selectTool(toolMap[e.code]);
   }
 });
+
+// карта острова (M)
+let mapOpen = false;
+let mapTimer: ReturnType<typeof setInterval> | null = null;
+
+function drawMap(): void {
+  const cv = document.getElementById('map-canvas') as HTMLCanvasElement;
+  const ctx = cv.getContext('2d')!;
+  const N = 128;
+  const cell = cv.width / N;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const wx = (i / N - 0.5) * 2 * WORLD_RADIUS;
+      const wz = (j / N - 0.5) * 2 * WORLD_RADIUS;
+      const h = terrainH(wx, wz);
+      let col = '#0d181d';
+      if (h >= 0.55 && h < 0.85) col = '#8f815c';
+      else if (h >= 0.85 && h < 5) col = '#33553a';
+      else if (h >= 5 && h < 9) col = '#2b4a33';
+      else if (h >= 9 && h < 15) col = '#5d6a60';
+      else if (h >= 15) col = '#c3cec9';
+      ctx.fillStyle = col;
+      ctx.fillRect(i * cell, j * cell, cell + 1, cell + 1);
+    }
+  }
+  const toS = (w: number) => (w / (2 * WORLD_RADIUS) + 0.5) * cv.width;
+  // постройки
+  for (const st of buildState.all.values()) {
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    ctx.fillStyle = st.kind === 'cupboard' ? '#e0622d' : st.kind === 'campfire' ? '#ffa040' : '#d9cba0';
+    ctx.fillRect(toS(c.x) - 2, toS(c.z) - 2, 4, 4);
+  }
+  // я — стрелка по направлению взгляда
+  if (selfState) {
+    const sx = toS(selfState.x), sy = toS(selfState.z);
+    const a = Math.atan2(-Math.sin(controller.yaw), -Math.cos(controller.yaw));
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(Math.atan2(Math.sin(a), Math.cos(a)) + Math.PI / 2 - Math.PI / 2);
+    ctx.rotate(Math.atan2(-Math.cos(controller.yaw), -Math.sin(controller.yaw)));
+    ctx.fillStyle = '#ffdd55';
+    ctx.beginPath();
+    ctx.moveTo(7, 0); ctx.lineTo(-4, 4.5); ctx.lineTo(-4, -4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#9db3a4';
+  ctx.font = '14px monospace';
+  ctx.fillText('С', cv.width / 2 - 4, 16);
+}
+
+function toggleMap(): void {
+  mapOpen = !mapOpen;
+  const cv = document.getElementById('map-canvas') as HTMLElement;
+  cv.style.display = mapOpen ? 'block' : 'none';
+  if (mapOpen) {
+    drawMap();
+    mapTimer = setInterval(drawMap, 700);
+  } else if (mapTimer) {
+    clearInterval(mapTimer);
+    mapTimer = null;
+  }
+}
+document.getElementById('btn-map')!.addEventListener('click', toggleMap);
 
 // панели: при открытии отпускаем захват мыши, чтобы можно было кликать
 function releaseCursor(): void {
@@ -611,6 +727,8 @@ if (!guestToken) {
   localStorage.setItem('p7.token', guestToken);
 }
 
+myTag = tokenTag(guestToken ?? undefined);
+
 document.getElementById('play')!.addEventListener('click', () => {
   const name = nameEl.value.trim() || `Гражданин-${Math.floor(Math.random() * 900 + 100)}`;
   localStorage.setItem('p7.name', name);
@@ -699,8 +817,14 @@ function frame(): void {
           net.sendLoot(bagId);
           sfx.loot();
         } else {
-          net.sendAttack();
-          sfx.swing();
+          const structId = pickStruct();
+          if (structId !== null) {
+            net.sendSmash(structId);
+            sfx.hitWood();
+          } else {
+            net.sendAttack();
+            sfx.swing();
+          }
         }
       }
     }
@@ -765,7 +889,7 @@ function frame(): void {
   structMeshes.update(t);
 
   remotes.update(serverNow - INTERP_DELAY_MS, dt);
-  world.update(t, dt, serverNow);
+  world.update(t, dt, serverNow, selfState?.x ?? 0, selfState?.z ?? 0);
   renderer.render(world.scene, camera);
 
   infoAccum += dt;

@@ -42,6 +42,7 @@ export class World {
   private sparkSeeds!: Float32Array;
   private smoke: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight;
+  private sunAnchor = new THREE.Object3D();
   private hemi: THREE.HemisphereLight;
   private water!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private starMat!: THREE.PointsMaterial;
@@ -51,12 +52,12 @@ export class World {
   private beacon!: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
 
   private DAY = {
-    sky: new THREE.Color('#a9c3ce'), fogNear: 90, fogFar: 470,
+    sky: new THREE.Color('#a9c3ce'), fogNear: 100, fogFar: 580,
     sunColor: new THREE.Color('#ffe2b8'), sunInt: 2.4, sunPos: new THREE.Vector3(140, 120, 70),
     hemiInt: 0.75, stars: 0, fire: 14, water: new THREE.Color('#2e4a52'),
   };
   private NIGHT = {
-    sky: new THREE.Color('#0a1322'), fogNear: 45, fogFar: 330,
+    sky: new THREE.Color('#0a1322'), fogNear: 50, fogFar: 400,
     sunColor: new THREE.Color('#8fb4d8'), sunInt: 0.4, sunPos: new THREE.Vector3(-120, 130, -50),
     hemiInt: 0.24, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
   };
@@ -75,6 +76,7 @@ export class World {
       Object.assign(this.sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, far: 500 });
     }
     this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
 
     this.buildTerrain(shadows);
     this.buildWater();
@@ -85,7 +87,7 @@ export class World {
   }
 
   private buildTerrain(shadows: boolean): void {
-    const geo = new THREE.PlaneGeometry(340, 340, 150, 150);
+    const geo = new THREE.PlaneGeometry(1040, 1040, 200, 200);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) pos.setY(i, terrainH(pos.getX(i), pos.getZ(i)));
@@ -102,10 +104,10 @@ export class World {
       const h = (p.getY(f) + p.getY(f + 1) + p.getY(f + 2)) / 3;
       const zAvg = (p.getZ(f) + p.getZ(f + 1) + p.getZ(f + 2)) / 3;
       if (h < 0.85) c.copy(sand);
-      else if (h < 5.5) c.copy(grass).lerp(dark, (h - 0.85) / 4.65);
-      else if (h < 9) c.copy(dark).lerp(rock, (h - 5.5) / 3.5);
-      else c.copy(rock).lerp(snow, Math.min(1, (h - 9) / 2.5));
-      if (zAvg < SNOW_Z && h > 1.2) c.lerp(snow, Math.min(0.6, (SNOW_Z - zAvg) / 60));
+      else if (h < 9) c.copy(grass).lerp(dark, (h - 0.85) / 8.15);
+      else if (h < 15) c.copy(dark).lerp(rock, (h - 9) / 6);
+      else c.copy(rock).lerp(snow, Math.min(1, (h - 15) / 4));
+      if (zAvg < SNOW_Z && h > 1.2) c.lerp(snow, Math.min(0.6, (SNOW_Z - zAvg) / 150));
       const jit = 0.94 + Math.abs(Math.sin(f * 12.9898)) * 0.12;
       for (let v = 0; v < 3; v++) {
         colors[(f + v) * 3] = c.r * jit;
@@ -122,7 +124,7 @@ export class World {
 
   private buildWater(): void {
     this.water = new THREE.Mesh(
-      new THREE.PlaneGeometry(1400, 1400),
+      new THREE.PlaneGeometry(3200, 3200),
       new THREE.MeshStandardMaterial({
         color: '#2e4a52', transparent: true, opacity: 0.86, roughness: 0.35, metalness: 0.1,
       })
@@ -327,15 +329,15 @@ export class World {
     const mtn = new THREE.MeshStandardMaterial({ color: '#48565c', flatShading: true });
     const cap = new THREE.MeshStandardMaterial({ color: '#d7e0dd', flatShading: true });
     const list: Array<[number, number, number, number]> = [
-      [-330, -210, 70, 85], [-200, -370, 95, 110], [110, -390, 85, 95],
-      [330, -240, 65, 80], [400, 40, 55, 65], [-380, 90, 50, 60],
+      [-760, -480, 130, 160], [-450, -860, 180, 210], [260, -880, 160, 180],
+      [760, -540, 120, 150], [900, 90, 100, 120], [-880, 210, 95, 110],
     ];
     for (const [x, z, r, h] of list) {
       const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mtn);
-      m.position.set(x, h / 2 - 8, z);
+      m.position.set(x, h / 2 - 15, z);
       this.scene.add(m);
       const cp = new THREE.Mesh(new THREE.ConeGeometry(r * 0.34, h * 0.3, 7), cap);
-      cp.position.set(x, h - h * 0.16 - 8, z);
+      cp.position.set(x, h - h * 0.16 - 15, z);
       this.scene.add(cp);
     }
   }
@@ -346,11 +348,11 @@ export class World {
     for (let i = 0; i < 500; i++) {
       const a = (i * 2.399963) % (Math.PI * 2);
       const e = ((i * 73) % 100) / 100 * Math.PI * 0.48;
-      const R = 520;
+      const R = 1400;
       pts.push(Math.cos(a) * Math.cos(e) * R, Math.sin(e) * R + 5, Math.sin(a) * Math.cos(e) * R);
     }
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.starMat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 2.2, transparent: true, opacity: 0 });
+    this.starMat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 5, transparent: true, opacity: 0 });
     this.stars = new THREE.Points(geo, this.starMat);
     this.stars.visible = false;
     this.scene.add(this.stars);
@@ -457,7 +459,7 @@ export class World {
     this.scene.add(tower);
   }
 
-  update(t: number, dt: number, serverNow: number): void {
+  update(t: number, dt: number, serverNow: number, px = 0, pz = 0): void {
     this.stepAnims(dt);
     this.flushDirty();
     const k = this.forcedNight ?? nightK(serverNow);
@@ -469,7 +471,9 @@ export class World {
     fog.far = THREE.MathUtils.lerp(this.DAY.fogFar, this.NIGHT.fogFar, k);
     this.sun.color.copy(this.DAY.sunColor).lerp(this.NIGHT.sunColor, k);
     this.sun.intensity = THREE.MathUtils.lerp(this.DAY.sunInt, this.NIGHT.sunInt, k);
-    this.sun.position.copy(this.DAY.sunPos).lerp(this.NIGHT.sunPos, k);
+    this.sun.position.copy(this.DAY.sunPos).lerp(this.NIGHT.sunPos, k).add(this.sunAnchor.position.set(px, 0, pz));
+    this.sun.target.position.set(px, 0, pz);
+    this.sun.target.updateMatrixWorld();
     this.hemi.intensity = THREE.MathUtils.lerp(this.DAY.hemiInt, this.NIGHT.hemiInt, k);
     this.starMat.opacity = THREE.MathUtils.lerp(this.DAY.stars, this.NIGHT.stars, k);
     this.stars.visible = this.starMat.opacity > 0.03;

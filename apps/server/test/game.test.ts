@@ -384,6 +384,56 @@ describe('Game', () => {
     expect(g.eat('a', 5100)).toBeNull();
   });
 
+  test('дверь: ставится только в проём, открывает только владелец, рейд ломает', () => {
+    const g = new Game();
+    const owner = g.addPlayer('o', 'Хозяин', 0.5, 'ток-хозяин')!;
+    const raider = g.addPlayer('r', 'Рейдер', 0.5, 'ток-рейдер')!;
+    owner.state = { ...owner.state, x: 20, z: 20 };
+    raider.state = { ...raider.state, x: 20, z: 21 }; // в 2 м от двери (ребро z=19)
+    owner.inv = { wood: 1000 };
+
+    expect(g.place('o', 'door', 10, 10, 'h', 1000)).toBeNull(); // нет проёма
+    g.place('o', 'foundation', 10, 10, null, 2000);
+    g.place('o', 'doorway', 10, 10, 'h', 3000);
+    const door = g.place('o', 'door', 10, 10, 'h', 4000);
+    expect(door).not.toBeNull();
+
+    // чужой открыть не может, хозяин — может
+    expect(g.use('r', door!.s.id)).toBeNull();
+    const opened = g.use('o', door!.s.id);
+    expect(opened).not.toBeNull();
+    expect(opened!.open).toBe(true);
+
+    // рейдер ломает дверь топором (200 hp / 8 = 25 ударов)
+    let gone = false;
+    let t = 10_000;
+    for (let i = 0; i < 30 && !gone; i++) {
+      const r = g.smash('r', door!.s.id, t);
+      if (r) gone = r.gone;
+      t += 600;
+    }
+    expect(gone).toBe(true);
+    expect(g.build.all.has(door!.s.id)).toBe(false);
+  });
+
+  test('опорный пункт: чужим рядом не строить, своим — можно', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'А', 0.5, 'ток-а')!;
+    const b = g.addPlayer('b', 'Б', 0.5, 'ток-б')!;
+    a.state = { ...a.state, x: 20, z: 20 };
+    b.state = { ...b.state, x: 24, z: 20 };
+    a.inv = { wood: 1000 };
+    b.inv = { wood: 1000 };
+    expect(g.place('a', 'cupboard', 10, 10, null, 1000)).not.toBeNull();
+    // сосед в зоне 16 м — отказ
+    expect(g.place('b', 'foundation', 12, 10, null, 2000)).toBeNull();
+    // хозяин зоны строит свободно
+    expect(g.place('a', 'foundation', 12, 10, null, 3000)).not.toBeNull();
+    // далеко за зоной сосед строит
+    b.state = { ...b.state, x: 60, z: 20 };
+    expect(g.place('b', 'foundation', 30, 10, null, 4000)).not.toBeNull();
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

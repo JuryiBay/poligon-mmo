@@ -56,6 +56,8 @@ export type ClientMsg =
   | { t: 'eat' }
   | { t: 'drink' }
   | { t: 'loot'; bagId: number }
+  | { t: 'use'; id: number }
+  | { t: 'smash'; id: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
@@ -69,6 +71,9 @@ export type ServerMsg =
   | { t: 'nodeDep'; id: number }
   | { t: 'nodeUp'; id: number }
   | { t: 'built'; s: Structure }
+  | { t: 'doorState'; id: number; open: boolean }
+  | { t: 'structHp'; id: number; hp: number; max: number }
+  | { t: 'structGone'; id: number }
   | { t: 'hp'; hp: number }
   | { t: 'vitals'; v: Vitals }
   | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }

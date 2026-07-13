@@ -10,7 +10,7 @@ export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
 
-export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire';
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard';
 export type EdgeType = 'h' | 'v';
 
 export const BUILD_COST: Record<StructKind, Cost> = {
@@ -19,15 +19,44 @@ export const BUILD_COST: Record<StructKind, Cost> = {
   doorway: { wood: 50 },
   ceiling: { wood: 50 },
   campfire: { wood: 100, stone: 20 },
+  door: { wood: 30 },
+  cupboard: { wood: 300 },
 };
+
+/** Прочность построек (рейды: бей — сломается). */
+export function structMaxHp(kind: StructKind): number {
+  switch (kind) {
+    case 'foundation': return 500;
+    case 'wall': case 'doorway': case 'ceiling': return 250;
+    case 'door': return 200;
+    case 'cupboard': return 300;
+    case 'campfire': return 100;
+  }
+}
+
+export const CUPBOARD_RADIUS = 16;   // зона «чужим не строить», м
 
 export interface Structure {
   id: number;
   kind: StructKind;
-  gx: number;          // ячейка (для стен — координата ребра ex/ez)
+  gx: number;          // ячейка (для стен/дверей — координата ребра ex/ez)
   gz: number;
-  et: EdgeType | null; // только для стен/проёмов
+  et: EdgeType | null; // только для стен/проёмов/дверей
   y: number;           // высота основания
+  hp: number;
+  open?: boolean;      // двери
+  ownerTag?: string;   // публичный хэш владельца (двери/опорный пункт)
+}
+
+/** Публичная метка владельца из секретного токена (fnv1a, 8 hex). */
+export function tokenTag(token: string | undefined): string {
+  if (!token) return '';
+  let h = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    h ^= token.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 export interface FloorRect extends Aabb { y: number }
@@ -52,7 +81,7 @@ export function foundationSurvey(gx: number, gz: number): { top: number; slope: 
 
 /** Мировая позиция центра детали (для дальности и призрака). */
 export function structureCenter(kind: StructKind, gx: number, gz: number, et: EdgeType | null): { x: number; z: number } {
-  if (kind === 'wall' || kind === 'doorway') {
+  if (kind === 'wall' || kind === 'doorway' || kind === 'door') {
     return et === 'h'
       ? { x: gx * CELL, z: gz * CELL - 1 }
       : { x: gx * CELL - 1, z: gz * CELL };
@@ -68,6 +97,8 @@ export class BuildState {
   private walls = new Map<string, Structure>();
   private ceilings = new Map<string, Structure>();
   private campfires = new Map<string, Structure>();
+  private doors = new Map<string, Structure>();
+  private cupboards = new Map<string, Structure>();
   readonly all = new Map<number, Structure>();
   private cache: BuildColliders | null = null;
 
@@ -79,8 +110,47 @@ export class BuildState {
     if (s.kind === 'foundation') this.foundations.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'ceiling') this.ceilings.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'campfire') this.campfires.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'cupboard') this.cupboards.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'door') this.doors.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     else this.walls.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     this.cache = null;
+  }
+
+  /** Снос/разрушение. */
+  remove(id: number): void {
+    const s = this.all.get(id);
+    if (!s) return;
+    this.all.delete(id);
+    const fk = BuildState.fKey(s.gx, s.gz);
+    if (s.kind === 'foundation') this.foundations.delete(fk);
+    else if (s.kind === 'ceiling') this.ceilings.delete(fk);
+    else if (s.kind === 'campfire') this.campfires.delete(fk);
+    else if (s.kind === 'cupboard') this.cupboards.delete(fk);
+    else if (s.kind === 'door') this.doors.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
+    else this.walls.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
+    this.cache = null;
+  }
+
+  setOpen(id: number, open: boolean): void {
+    const s = this.all.get(id);
+    if (s && s.kind === 'door') {
+      s.open = open;
+      this.cache = null;
+    }
+  }
+
+  doorAt(et: EdgeType, ex: number, ez: number): Structure | undefined {
+    return this.doors.get(BuildState.wKey(et, ex, ez));
+  }
+
+  /** Чей «Опорный пункт» держит точку: тег владельца ближайшего в радиусе или null. */
+  claimOwner(x: number, z: number): string | null {
+    for (const c of this.cupboards.values()) {
+      if (Math.hypot(c.gx * CELL - x, c.gz * CELL - z) <= CUPBOARD_RADIUS) {
+        return c.ownerTag ?? '';
+      }
+    }
+    return null;
   }
 
   /** Позиции костров — для тепла и света. */
@@ -130,7 +200,7 @@ export class BuildState {
    */
   canPlace(kind: StructKind, gx: number, gz: number, et: EdgeType | null): number | null {
     if (!Number.isInteger(gx) || !Number.isInteger(gz)) return null;
-    if (Math.abs(gx) > 85 || Math.abs(gz) > 85) return null;
+    if (Math.abs(gx) > 260 || Math.abs(gz) > 260) return null;
 
     if (kind === 'campfire') {
       if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
@@ -166,6 +236,26 @@ export class BuildState {
       return this.wallBase(et, gx, gz);
     }
 
+    if (kind === 'door') {
+      if (et !== 'h' && et !== 'v') return null;
+      const frame = this.wallAt(et, gx, gz);
+      if (!frame || frame.kind !== 'doorway') return null; // дверь только в проём
+      if (this.doorAt(et, gx, gz)) return null;
+      return frame.y;
+    }
+
+    if (kind === 'cupboard') {
+      if (this.cupboards.get(BuildState.fKey(gx, gz))) return null;
+      if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
+      const f = this.foundationAt(gx, gz);
+      if (f) return f.y; // лучше всего — внутри дома на полу
+      const { top, slope } = foundationSurvey(gx, gz);
+      if (slope > MAX_SLOPE) return null;
+      if (Math.hypot(gx * CELL, gz * CELL) > WORLD_RADIUS - 2) return null;
+      if (top - 0.15 < 0.6) return null;
+      return top - 0.13;
+    }
+
     // потолок
     const f = this.foundationAt(gx, gz);
     if (!f) return null;
@@ -189,6 +279,20 @@ export class BuildState {
     for (const f of this.campfires.values()) {
       const cx = f.gx * CELL, cz = f.gz * CELL;
       aabbs.push({ minX: cx - 0.5, maxX: cx + 0.5, minZ: cz - 0.5, maxZ: cz + 0.5 });
+    }
+    for (const c of this.cupboards.values()) {
+      const cx = c.gx * CELL, cz = c.gz * CELL;
+      aabbs.push({ minX: cx - 0.45, maxX: cx + 0.45, minZ: cz - 0.45, maxZ: cz + 0.45 });
+    }
+    // закрытая дверь перекрывает проём
+    for (const d of this.doors.values()) {
+      if (d.open) continue;
+      const cx = d.et === 'h' ? d.gx * CELL : d.gx * CELL - 1;
+      const cz = d.et === 'h' ? d.gz * CELL - 1 : d.gz * CELL;
+      const T2 = 0.1;
+      aabbs.push(d.et === 'h'
+        ? { minX: cx - DOOR_HALF, maxX: cx + DOOR_HALF, minZ: cz - T2, maxZ: cz + T2 }
+        : { minX: cx - T2, maxX: cx + T2, minZ: cz - DOOR_HALF, maxZ: cz + DOOR_HALF });
     }
     const T = 0.13; // полутолщина стены
     for (const w of this.walls.values()) {

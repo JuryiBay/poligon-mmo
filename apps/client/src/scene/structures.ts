@@ -65,12 +65,42 @@ function makeCampfire(mat: THREE.Material | null, live: boolean): THREE.Group {
 /** Меш детали. y детали — основание; группа ставится в мировую позицию сама. */
 export function buildStructureMesh(
   kind: StructKind, gx: number, gz: number, et: EdgeType | null, y: number,
-  mat: THREE.Material | null, shadows: boolean,
+  mat: THREE.Material | null, shadows: boolean, open = false,
 ): THREE.Group {
   const g = new THREE.Group();
   const m1 = mat ?? woodDarkMat;
   const m2 = mat ?? woodMat;
 
+  if (kind === 'door') {
+    // дверное полотно в проёме; открытая — распахнута внутрь
+    const panel = box(DOOR_HALF * 2 - 0.06, 1.95, 0.09, m1, 0, 0, 0, shadows);
+    panel.position.set(DOOR_HALF - 0.03, 1.95 / 2, 0);
+    const hinge = new THREE.Group();
+    hinge.add(panel);
+    hinge.position.x = -(DOOR_HALF - 0.03);
+    hinge.rotation.y = open ? -1.75 : 0;
+    g.add(hinge);
+    if (et === 'h') {
+      g.position.set(gx * CELL, y, gz * CELL - 1);
+    } else {
+      g.rotation.y = Math.PI / 2;
+      g.position.set(gx * CELL - 1, y, gz * CELL);
+    }
+    return g;
+  }
+  if (kind === 'cupboard') {
+    // «Опорный пункт»: железный шкаф со звездой
+    const steel = mat ?? new THREE.MeshStandardMaterial({ color: '#4d5a52', flatShading: true, metalness: 0.4 });
+    g.add(box(0.8, 1.5, 0.5, steel, 0, 0.75, 0, shadows));
+    g.add(box(0.86, 0.08, 0.56, m1, 0, 1.54, 0, shadows));
+    const star = new THREE.Mesh(
+      new THREE.CircleGeometry(0.14, 5),
+      mat ?? new THREE.MeshStandardMaterial({ color: '#e0622d', flatShading: true }));
+    star.position.set(0, 1.05, 0.26);
+    g.add(star);
+    g.position.set(gx * CELL, y, gz * CELL);
+    return g;
+  }
   if (kind === 'campfire') {
     const fire = makeCampfire(mat, mat === null);
     fire.position.set(gx * CELL, y, gz * CELL);
@@ -112,10 +142,16 @@ export class StructureMeshes {
 
   add(s: Structure): void {
     if (this.meshes.has(s.id)) return;
-    const g = buildStructureMesh(s.kind, s.gx, s.gz, s.et, s.y, null, this.shadows);
+    const g = buildStructureMesh(s.kind, s.gx, s.gz, s.et, s.y, null, this.shadows, !!s.open);
     this.meshes.set(s.id, g);
     if (s.kind === 'campfire') this.fires.push(g);
     this.scene.add(g);
+  }
+
+  /** Дверь открылась/закрылась — перестраиваем её меш. */
+  setOpen(s: Structure): void {
+    this.remove(s.id);
+    this.add(s);
   }
 
   remove(id: number): void {

@@ -10,6 +10,9 @@ export interface NetEvents {
   onVitals(v: Vitals): void;
   onShot(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): void;
   onBuilt(s: Structure): void;
+  onDoorState(id: number, open: boolean): void;
+  onStructHp(id: number, hp: number, max: number): void;
+  onStructGone(id: number): void;
   onHp(hp: number): void;
   onHitmark(damage: number): void;
   onDeath(by: string): void;
@@ -53,6 +56,9 @@ export class Net {
         case 'vitals': this.events.onVitals(msg.v); break;
         case 'shot': this.events.onShot(msg.fx, msg.fy, msg.fz, msg.tx, msg.ty, msg.tz); break;
         case 'built': this.events.onBuilt(msg.s); break;
+        case 'doorState': this.events.onDoorState(msg.id, msg.open); break;
+        case 'structHp': this.events.onStructHp(msg.id, msg.hp, msg.max); break;
+        case 'structGone': this.events.onStructGone(msg.id); break;
         case 'hp': this.events.onHp(msg.hp); break;
         case 'hitmark': this.events.onHitmark(msg.damage); break;
         case 'death': this.events.onDeath(msg.by); break;
@@ -110,6 +116,8 @@ export class Net {
   }
 
   sendShoot(): void { this.send({ t: 'shoot' }); }
+  sendUse(id: number): void { this.send({ t: 'use', id }); }
+  sendSmash(id: number): void { this.send({ t: 'smash', id }); }
   sendCraft(recipe: string): void { this.send({ t: 'craft', recipe }); }
   sendTool(tool: string): void { this.send({ t: 'tool', tool }); }
   sendEat(): void { this.send({ t: 'eat' }); }

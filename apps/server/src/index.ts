@@ -164,6 +164,24 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'drink' && joined) {
       const v = game.drink(id, Date.now());
       if (v) send(ws, { t: 'vitals', v });
+    } else if (msg.t === 'use' && joined) {
+      const res = game.use(id, msg.id);
+      if (res) {
+        broadcast({ t: 'doorState', id: res.id, open: res.open });
+        const st = game.build.all.get(res.id);
+        if (db && st) db.updateStructure(res.id, st.hp, !!st.open);
+      }
+    } else if (msg.t === 'smash' && joined) {
+      const res = game.smash(id, msg.id, Date.now());
+      if (res) {
+        if (res.gone) {
+          broadcast({ t: 'structGone', id: res.id });
+          if (db) db.deleteStructure(res.id);
+        } else {
+          send(ws, { t: 'structHp', id: res.id, hp: res.hp, max: res.max });
+          if (db) db.updateStructure(res.id, res.hp, !!game.build.all.get(res.id)?.open);
+        }
+      }
     } else if (msg.t === 'loot' && joined) {
       const res = game.loot(id, msg.bagId);
       if (res) {

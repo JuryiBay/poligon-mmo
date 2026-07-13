@@ -186,7 +186,11 @@
     <button class="piece" data-kind="doorway">🚪 Проём<br><span>50 🪵</span></button>
     <button class="piece" data-kind="ceiling">⬜ Потолок<br><span>50 🪵</span></button>
     <button class="piece" data-kind="campfire">🔥 Костёр<br><span>100 🪵 20 🪨</span></button>
+    <button class="piece" data-kind="door">🚪 Дверь<br><span>30 🪵</span></button>
+    <button class="piece" data-kind="cupboard">🛡 Опорный<br><span>300 🪵</span></button>
   </div>
+  <canvas id="map-canvas" width="640" height="640" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;max-width:min(88vw,88vh);max-height:min(88vw,88vh);border:2px solid #35443a;background:#0d181d;z-index:24;"></canvas>
+  <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺 КАРТА [M]</button>
   <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨 КРАФТ [C]</button>
   <div id="craft-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);">
     <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🔨 КРАФТ</div>

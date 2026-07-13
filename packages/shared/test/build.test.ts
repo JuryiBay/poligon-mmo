@@ -6,7 +6,7 @@ import {
 
 let seq = 0;
 const st = (kind: Structure['kind'], gx: number, gz: number, et: Structure['et'], y: number): Structure =>
-  ({ id: ++seq, kind, gx, gz, et, y });
+  ({ id: ++seq, kind, gx, gz, et, y, hp: 250 });
 
 // ячейка (10,10) → мир (20,20): ровный склон в пределах острова
 const GX = 10, GZ = 10;
@@ -23,7 +23,7 @@ describe('BuildState: правила постановки', () => {
 
   test('фундамент нельзя ставить за миром и на поляне ориентира', () => {
     const b = new BuildState();
-    expect(b.canPlace('foundation', 80, 80, null)).toBeNull();   // за WORLD_RADIUS (160/√2≈113 < 160)
+    expect(b.canPlace('foundation', 250, 250, null)).toBeNull(); // за WORLD_RADIUS
     expect(b.canPlace('foundation', 2, 2, null)).toBeNull();     // поляна базы-ориентира (5,3)⇒ячейка~(2,2)
   });
 

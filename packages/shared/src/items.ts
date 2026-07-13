@@ -76,7 +76,7 @@ export const STARVE_DPS = 0.5;                  // урон при нулево�
 export const COLD_DPS = 1.0;
 export const EAT_BERRIES_GAIN = 20;
 export const DRINK_GAIN = 40;
-export const NORTH_Z = -60;                     // севернее — снега
+export const NORTH_Z = -180;                    // севернее — снега
 
 export interface Vitals {
   hunger: number;
