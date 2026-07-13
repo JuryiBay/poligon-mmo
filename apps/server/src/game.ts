@@ -18,7 +18,7 @@ import {
   BOMB_FUSE_MS, BOMB_DAMAGE, BOMB_SPLASH_DAMAGE, BOMB_SPLASH_RADIUS, BOMB_PLANT_RANGE,
   REVOLVER_DAMAGE, REVOLVER_MAX_DIST, REVOLVER_HIT_RADIUS, REVOLVER_COOLDOWN_MS,
   EAT_COOKED_GAIN, COOK_COOLDOWN_MS, FIRE_WARM_RADIUS as COOK_RADIUS,
-  DECAY_HP_PER_TICK,
+  DECAY_HP_PER_TICK, MONUMENTS, RADIATION_DPS, CRATE_SPOTS, CRATE_RESPAWN_MS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
   type AnimalKind, type NetAnimal, type GearSlot,
@@ -513,6 +513,13 @@ export class Game {
 
       let damage = 0;
       let cause = '';
+      for (const m of MONUMENTS) {
+        if (m.rad && Math.hypot(p.state.x - m.x, p.state.z - m.z) < m.r) {
+          const gearN = Object.keys(p.gear).length;
+          damage += RADIATION_DPS * step * (1 - 0.15 * gearN);
+          cause = 'радиация';
+        }
+      }
       if (hunger <= 0) { damage += STARVE_DPS * step; cause = 'голод'; }
       if (thirst <= 0) { damage += STARVE_DPS * step; cause = 'жажда'; }
       if (cold >= COLD_DAMAGE_AT) { damage += COLD_DPS * step; cause = 'холод'; }
@@ -564,6 +571,56 @@ export class Game {
       }
     }
     return { gone, changed };
+  }
+
+  private crateState: Array<{ bagId: number | null; nextAt: number }> =
+    CRATE_SPOTS.map(() => ({ bagId: null, nextAt: 0 }));
+
+  /** Ролл содержимого лут-ящика. rich (реактор) — два предмета. */
+  private rollLoot(rich: boolean): Inventory {
+    const table: Array<[Inventory, number]> = [
+      [{ wood: 80 }, 18], [{ stone: 60 }, 18], [{ arrow: 5 }, 14], [{ bullet: 5 }, 12],
+      [{ cookedmeat: 3 }, 10], [{ hide: 3 }, 8], [{ berries: 10 }, 6],
+      [{ bomb: 1 }, 5], [{ jacket: 1 }, 4], [{ revolver: 1 }, 3], [{ bow: 1 }, 2],
+    ];
+    const roll = (): Inventory => {
+      const total = table.reduce((a, [, w]) => a + w, 0);
+      let r = Math.random() * total;
+      for (const [inv2, w] of table) {
+        r -= w;
+        if (r <= 0) return inv2;
+      }
+      return { wood: 50 };
+    };
+    let loot = roll();
+    if (rich) {
+      for (const [it, n] of Object.entries(roll())) {
+        loot = invAdd(loot, it as keyof typeof loot, n ?? 0);
+      }
+    }
+    return loot;
+  }
+
+  /** Спавн лут-мешков на монументах. Возвращает новые мешки для broadcast. */
+  tickCrates(now: number): LootBag[] {
+    const out: LootBag[] = [];
+    for (let i = 0; i < CRATE_SPOTS.length; i++) {
+      const st = this.crateState[i];
+      if (st.bagId !== null && this.bags.has(st.bagId)) continue; // ящик ещё лежит
+      if (st.bagId !== null) { st.bagId = null; st.nextAt = now + CRATE_RESPAWN_MS; }
+      if (st.nextAt === 0) st.nextAt = now + 5000; // первый спавн вскоре после старта
+      if (now < st.nextAt) continue;
+      const spot = CRATE_SPOTS[i];
+      const bag: LootBag = {
+        id: ++this.bagSeq,
+        x: spot.x, y: Math.max(terrainH(spot.x, spot.z), 0.35), z: spot.z,
+        inv: this.rollLoot(spot.rich),
+      };
+      this.bags.set(bag.id, { ...bag, expiresAt: now + CRATE_RESPAWN_MS * 2 });
+      st.bagId = bag.id;
+      out.push(bag);
+    }
+    return out;
   }
 
   /** Истёкшие мешки. */

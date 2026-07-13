@@ -48,12 +48,37 @@ export const WORLD_SEED = 7;
 /** Расстановка деревьев и валунов. Позже станет источником нод добычи. */
 export const SNOW_Z = -180; // севернее — снега
 
+// ── монументы: опасность = награда ──────────────────────────
+export interface Monument {
+  key: string;
+  label: string;
+  x: number;
+  z: number;
+  r: number;      // радиус зоны
+  rad: boolean;   // радиация
+}
+export const MONUMENTS: Monument[] = [
+  { key: 'reactor', label: 'РЕАКТОР', x: 0, z: -60, r: 22, rad: true },
+  { key: 'antenna', label: 'АНТЕННЫ', x: -160, z: 90, r: 16, rad: false },
+  { key: 'depot', label: 'ДЕПО', x: 180, z: 60, r: 16, rad: false },
+];
+export const RADIATION_DPS = 2;
+
+/** Точки лут-ящиков (мешки респавнятся тут сами). */
+export const CRATE_SPOTS: Array<{ x: number; z: number; rich: boolean }> = [
+  { x: -6, z: -66, rich: true }, { x: 7, z: -55, rich: true }, { x: 2, z: -70, rich: true },
+  { x: -164, z: 86, rich: false }, { x: -155, z: 95, rich: false },
+  { x: 184, z: 55, rich: false }, { x: 175, z: 66, rich: false },
+];
+export const CRATE_RESPAWN_MS = 180_000;
+
 export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
   const rng = makeRng(seed);
   const out: Placement[] = [];
   const clear = (x: number, z: number) =>
     (Math.abs(x - 5) < 7 && Math.abs(z - 3) < 7) ||   // поляна базы-ориентира
-    (Math.abs(x + 13) < 5 && Math.abs(z + 9) < 5);    // поляна вышки
+    (Math.abs(x + 13) < 5 && Math.abs(z + 9) < 5) ||  // поляна вышки
+    MONUMENTS.some((m) => Math.hypot(x - m.x, z - m.z) < m.r + 5); // поляны монументов
 
   for (let i = 0; i < 6500; i++) {
     const a = rng() * Math.PI * 2;

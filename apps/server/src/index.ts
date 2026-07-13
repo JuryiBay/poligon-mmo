@@ -286,6 +286,11 @@ setInterval(() => {
   }
   game.tickAnimalRespawns(Date.now());
 
+  // лут-ящики монументов
+  for (const bag of game.tickCrates(Date.now())) {
+    broadcast({ t: 'bag', bag });
+  }
+
   // бомбы взрываются
   for (const boom of game.tickBombs(Date.now())) {
     broadcast({ t: 'boom', x: boom.x, y: boom.y, z: boom.z });
