@@ -1356,6 +1356,80 @@ nameEl.value = localStorage.getItem('p7.name')
   ?? tg?.initDataUnsafe?.user?.username
   ?? tg?.initDataUnsafe?.user?.first_name
   ?? '';
+// выбранный сервер (лобби)
+let selectedRoom: { id: string; name: string; locked: boolean } = { id: 'official', name: 'ПОЛИГОН-7 · Официальный', locked: false };
+
+interface RoomMeta { id: string; name: string; players: number; maxPlayers: number; locked: boolean; difficulty: string; official: boolean }
+
+async function loadRooms(): Promise<void> {
+  const list = document.getElementById('lobby-list') as HTMLElement;
+  list.innerHTML = '<div style="color:var(--fog)">загрузка…</div>';
+  try {
+    const resp = await fetch('/rooms');
+    const data = await resp.json() as { rooms: RoomMeta[] };
+    list.innerHTML = '';
+    for (const r of data.rooms) {
+      const row = document.createElement('button');
+      row.style.cssText = 'text-align:left;background:#141b17;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:13px;padding:9px 12px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;pointer-events:auto;';
+      row.innerHTML = `<span>${r.official ? '⭐ ' : ''}${r.locked ? '🔒 ' : ''}${r.name}</span><span style="color:var(--fog);font-size:11px;white-space:nowrap;">${r.players}/${r.maxPlayers} · ${r.difficulty}</span>`;
+      row.addEventListener('click', () => {
+        selectedRoom = { id: r.id, name: r.name, locked: r.locked };
+        (document.getElementById('sel-server') as HTMLElement).textContent = r.name;
+        (document.getElementById('lobby') as HTMLElement).style.display = 'none';
+      });
+      list.appendChild(row);
+    }
+    if (data.rooms.length === 0) list.innerHTML = '<div style="color:var(--fog)">пока нет серверов</div>';
+  } catch {
+    list.innerHTML = '<div style="color:#c9503e">не удалось загрузить список</div>';
+  }
+}
+
+function initLobby(): void {
+  const lobby = document.getElementById('lobby') as HTMLElement;
+  document.getElementById('btn-lobby')!.addEventListener('click', () => { lobby.style.display = 'flex'; loadRooms(); });
+  document.getElementById('lobby-close')!.addEventListener('click', () => { lobby.style.display = 'none'; });
+  document.getElementById('lobby-refresh')!.addEventListener('click', loadRooms);
+  const createBox = document.getElementById('lobby-create') as HTMLElement;
+  document.getElementById('lobby-create-btn')!.addEventListener('click', () => {
+    createBox.style.display = createBox.style.display === 'flex' ? 'none' : 'flex';
+  });
+  const bind = (rng: string, out: string, fmt: (v: number) => string) => {
+    const el = document.getElementById(rng) as HTMLInputElement;
+    const o = document.getElementById(out) as HTMLElement;
+    const upd = () => { o.textContent = fmt(Number(el.value)); };
+    el.addEventListener('input', upd); upd();
+  };
+  bind('cr-max', 'cr-max-v', (v) => String(v));
+  bind('cr-diff', 'cr-diff-v', (v) => v >= 1.6 ? 'жёстко' : v <= 0.6 ? 'спокойно' : 'норма');
+  bind('cr-res', 'cr-res-v', (v) => `×${v}`);
+  bind('cr-xp', 'cr-xp-v', (v) => `×${v}`);
+  document.getElementById('cr-submit')!.addEventListener('click', async () => {
+    const err = document.getElementById('cr-error') as HTMLElement;
+    err.textContent = 'создаём…';
+    try {
+      const body = {
+        name: (document.getElementById('cr-name') as HTMLInputElement).value,
+        maxPlayers: Number((document.getElementById('cr-max') as HTMLInputElement).value),
+        animalMul: Number((document.getElementById('cr-diff') as HTMLInputElement).value),
+        resMul: Number((document.getElementById('cr-res') as HTMLInputElement).value),
+        xpMul: Number((document.getElementById('cr-xp') as HTMLInputElement).value),
+        password: (document.getElementById('cr-pass') as HTMLInputElement).value,
+        token: guestToken,
+      };
+      const resp = await fetch('/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await resp.json() as { id?: string; error?: string };
+      if (data.error) { err.textContent = data.error; return; }
+      selectedRoom = { id: data.id!, name: body.name || 'Мой сервер', locked: body.password.length > 0 };
+      (document.getElementById('sel-server') as HTMLElement).textContent = selectedRoom.name;
+      lobby.style.display = 'none';
+      err.textContent = '';
+    } catch {
+      err.textContent = 'ошибка сети';
+    }
+  });
+}
+
 // постоянный гостевой токен: инвентарь переживает перезаход
 let guestToken = localStorage.getItem('p7.token');
 if (!guestToken) {
@@ -1366,14 +1440,20 @@ if (!guestToken) {
 const savedTeam = (localStorage.getItem('p7.team') ?? '').trim();
 myTag = tokenTag(savedTeam.length >= 3 ? `team:${savedTeam}` : (guestToken ?? undefined));
 
+initLobby();
 document.getElementById('play')!.addEventListener('click', () => {
   const name = nameEl.value.trim() || `Гражданин-${Math.floor(Math.random() * 900 + 100)}`;
   localStorage.setItem('p7.name', name);
   const team = teamEl.value.trim();
   localStorage.setItem('p7.team', team);
   myTag = tokenTag(team.length >= 3 ? `team:${team}` : (guestToken ?? undefined));
+  let password = '';
+  if (selectedRoom.locked) {
+    password = prompt('Пароль сервера «' + selectedRoom.name + '»:') ?? '';
+    if (!password) return;
+  }
   initAudio();
-  net.connect(name, guestToken ?? undefined, team || undefined);
+  net.connect(name, guestToken ?? undefined, team || undefined, selectedRoom.id, password);
 });
 nameEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') (document.getElementById('play') as HTMLButtonElement).click();

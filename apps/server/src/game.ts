@@ -26,10 +26,18 @@ import {
   type AnimalKind, type NetAnimal, type GearSlot,
 } from '@p7/shared';
 
-const MAX_PLAYERS = 40;
 const QUEUE_CAP = 60;           // максимум невыполненных команд в очереди
 const DT_BUDGET_CAP = 0.5;      // сек — потолок «накопленного времени» игрока
 const PALETTE = [0xe0622d, 0x7fb4c9, 0xd8c93a, 0x8fbf6a, 0xc95f8e, 0x9a7ddb, 0x5fc9a7, 0xc9a15f];
+
+/** Настройки сервера-комнаты: создатель выбирает при создании. */
+export interface GameConfig {
+  maxPlayers: number;
+  resMul: number;    // множитель добычи (насыщенность ресурсов)
+  animalMul: number; // множитель плотности зверей (сложность)
+  xpMul: number;     // множитель опыта (скорость прокачки)
+}
+export const DEFAULT_CONFIG: GameConfig = { maxPlayers: 40, resMul: 1, animalMul: 1, xpMul: 1 };
 
 export interface GamePlayer {
   id: string;
@@ -97,6 +105,7 @@ export interface HitResult {
 const TOKEN_STORE_CAP = 2000;
 
 export class Game {
+  constructor(readonly config: GameConfig = DEFAULT_CONFIG) {}
   readonly players = new Map<string, GamePlayer>();
   readonly placements: Placement[] = generatePlacements();
   readonly build = new BuildState();
@@ -148,7 +157,7 @@ export class Game {
   }
 
   addPlayer(id: string, name: string, spawnRand: number, token?: string, team?: string): GamePlayer | null {
-    if (this.players.size >= MAX_PLAYERS) return null;
+    if (this.players.size >= this.config.maxPlayers) return null;
     const sp = findSpawn(spawnRand);
     const player: GamePlayer = {
       id,
@@ -263,7 +272,7 @@ export class Game {
     p.lastHitAt = now;
     node.hp -= 1;
     const y = nodeYield(pl.kind);
-    p.inv = invAdd(p.inv, y.res, y.amount);
+    p.inv = invAdd(p.inv, y.res, Math.round(y.amount * this.config.resMul));
     const depleted = node.hp <= 0;
     if (depleted) node.respawnAt = now + NODE_RESPAWN_MS;
     return { gained: { res: y.res, amount: y.amount }, inv: p.inv, depleted };
@@ -895,9 +904,10 @@ export class Game {
   tickAnimals(dt: number, now: number): Array<{ victimId: string; outcome: DamageOutcome }> {
     if (!this.animalsSpawned) {
       this.animalsSpawned = true;
-      for (let i = 0; i < 14; i++) this.spawnAnimal('deer');
-      for (let i = 0; i < 9; i++) this.spawnAnimal('wolf');
-      for (let i = 0; i < 3; i++) this.spawnAnimal('bear');
+      const m = this.config.animalMul;
+      for (let i = 0; i < Math.round(14 * m); i++) this.spawnAnimal('deer');
+      for (let i = 0; i < Math.round(9 * m); i++) this.spawnAnimal('wolf');
+      for (let i = 0; i < Math.round(3 * m); i++) this.spawnAnimal('bear');
     }
     const bites: Array<{ victimId: string; outcome: DamageOutcome }> = [];
     const colliders = this.build.colliders();

@@ -44,19 +44,19 @@ export class Net {
   private ws: WebSocket | null = null;
   private timeOffset = 0; // serverTime - clientTime
   ping = 0;
-  private creds: { name: string; token?: string; team?: string } | null = null;
+  private creds: { name: string; token?: string; team?: string; roomId?: string; password?: string } | null = null;
   private reconnectTries = 0;
   private intentionalClose = false;
   private everWelcomed = false;
 
   constructor(private events: NetEvents) {}
 
-  connect(name: string, token?: string, team?: string): void {
-    this.creds = { name, token, team };
+  connect(name: string, token?: string, team?: string, roomId?: string, password?: string): void {
+    this.creds = { name, token, team, roomId, password };
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws.onopen = () => {
-      this.send({ t: 'join', v: PROTOCOL_VERSION, name, token, team });
+      this.send({ t: 'join', v: PROTOCOL_VERSION, name, token, team, roomId, password });
       this.pingLoop();
     };
     this.ws.onmessage = (ev) => {
