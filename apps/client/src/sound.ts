@@ -37,4 +37,5 @@ export const sfx = {
   bang: () => { blip(180, 0.12, 'square', 0.4); blip(70, 0.2, 'sawtooth', 0.3); },
   step: (run: boolean) => blip(run ? 75 : 62, 0.045, 'triangle', run ? 0.09 : 0.06),
   howl: () => { blip(240, 1.1, 'sine', 0.07); setTimeout(() => blip(300, 0.8, 'sine', 0.05), 250); },
+  bird: () => { blip(1400, 0.06, 'sine', 0.05); setTimeout(() => blip(1150, 0.08, 'sine', 0.04), 120); setTimeout(() => blip(1500, 0.05, 'sine', 0.04), 260); },
 };

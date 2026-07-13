@@ -28,6 +28,17 @@ if (existsSync(clientDist)) {
   app.log.warn(`клиент не собран (${clientDist} нет) — отдаю только WS`);
 }
 app.get('/healthz', async () => ({ ok: true, players: game.players.size }));
+app.get('/admin/stats', async (req) => {
+  const key = (req.query as Record<string, string>).key;
+  if (!process.env.ADMIN_KEY || key !== process.env.ADMIN_KEY) return { error: 'нет доступа' };
+  return {
+    players: game.players.size,
+    structures: game.build.list().length,
+    bags: game.listBags().length,
+    animals: game.snapshotAnimals().length,
+    top: db ? db.topKills() : [],
+  };
+});
 
 const game = new Game();
 const sockets = new Map<string, WebSocket>();
@@ -72,6 +83,14 @@ function handleDamageOutcome(attackerId: string, res: import('./game.js').Damage
     if (res.bag) broadcast({ t: 'bag', bag: res.bag });
     const victim = game.players.get(res.victimId);
     if (victim) persist(victim.token, victim.inv);
+    // счёт убийств (только игроки, не звери)
+    if (victim) {
+      const att = game.players.get(attackerId);
+      if (att) {
+        att.kills += 1;
+        if (db && att.token) db.addKill(att.token, att.name);
+      }
+    }
     app.log.info({ killer, victim: res.victimName }, 'убийство');
   }
 }
@@ -150,6 +169,24 @@ wss.on('connection', (ws) => {
         });
         if (res.outcome) handleDamageOutcome(id, res.outcome, 40);
       }
+    } else if (msg.t === 'throw' && joined) {
+      const res = game.throwSpear(id, Date.now());
+      if (res) {
+        const p = game.players.get(id);
+        if (p) send(ws, { t: 'inv', inv: p.inv });
+        broadcast({ t: 'shot', fx: res.from.x, fy: res.from.y, fz: res.from.z, tx: res.to.x, ty: res.to.y, tz: res.to.z });
+        broadcast({ t: 'bag', bag: res.bag });
+        if (res.outcome) handleDamageOutcome(id, res.outcome, 60);
+      }
+    } else if (msg.t === 'fish' && joined) {
+      const res = game.fish(id, Date.now());
+      if (res === 'miss') send(ws, { t: 'fishmiss' });
+      else if (res) {
+        send(ws, { t: 'inv', inv: res.inv, gained: { res: 'meat', amount: 1 } });
+        persist(token, res.inv);
+      }
+    } else if (msg.t === 'top' && joined) {
+      send(ws, { t: 'top', rows: db ? db.topKills() : [] });
     } else if (msg.t === 'craft' && joined) {
       const res = game.craft(id, msg.recipe);
       if (res) send(ws, { t: 'inv', inv: res.inv });

@@ -25,17 +25,18 @@ const teamEl = document.getElementById('team') as HTMLInputElement;
 const toastEl = document.getElementById('toast') as HTMLElement;
 
 const controller = new Controller(canvas);
-const shadows = !controller.isTouch;
+const LOW_Q = localStorage.getItem('p7.lowq') === '1';
+const shadows = !controller.isTouch && !LOW_Q;
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, controller.isTouch ? 1.5 : 2));
+renderer.setPixelRatio(LOW_Q ? 1 : Math.min(window.devicePixelRatio, controller.isTouch ? 1.5 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 if (shadows) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 }
 
-const world = new World(shadows);
+const world = new World(shadows, LOW_Q);
 const remotes = new RemotePlayers(world.scene, shadows);
 const animalsView = new Animals(world.scene);
 const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 1800);
@@ -646,6 +647,25 @@ const net = new Net({
     if (v.thirst < 50) tipOnce('thirst', '💧 <b>Жажда!</b> Подойди к воде у берега и жми <b>E</b>.');
     if (v.cold > 40) tipOnce('cold', '❄ <b>Замерзаешь!</b> Грейся у костра, уходи из снегов или надень одежду из шкур.');
   },
+  onFishMiss() {
+    floatText('🐟 сорвалась…');
+  },
+  onTop(rows) {
+    const panel = document.getElementById('top-panel') as HTMLElement;
+    const list = document.getElementById('top-list') as HTMLElement;
+    list.innerHTML = '';
+    if (rows.length === 0) {
+      list.innerHTML = '<div style="color:var(--fog)">пока никто никого…</div>';
+    }
+    rows.forEach((r2, i) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;gap:20px;border-bottom:1px dashed #35443a;padding:3px 0;';
+      row.innerHTML = `<span>${i + 1}. ${r2.name}</span><b>⚔ ${r2.kills}</b>`;
+      list.appendChild(row);
+    });
+    panel.style.display = 'flex';
+    releaseCursor();
+  },
   onChestInv(id, cInv) {
     openChestId = id;
     chestInv = cInv;
@@ -771,6 +791,15 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'Escape') closeChestPanel();
   if (e.code === 'KeyM' && joined) toggleMap();
+  if (e.code === 'KeyQ' && joined && activeTool === 'spear' && invGet(inv, 'spear') > 0) {
+    net.sendThrow();
+    kick = -0.08;
+    swingT = 0;
+    sfx.swing();
+  }
+  if (e.code === 'KeyL' && joined) {
+    net.sendTop();
+  }
   if (e.code === 'KeyG' && joined && invGet(inv, 'bomb') > 0) {
     const target = pickStruct();
     if (target !== null) { net.sendBomb(target); sfx.tick(); }
@@ -927,6 +956,22 @@ function toggleMap(): void {
   }
 }
 document.getElementById('btn-map')!.addEventListener('click', toggleMap);
+document.getElementById('btn-top')?.addEventListener('click', () => net.sendTop());
+document.getElementById('top-close')?.addEventListener('click', () => {
+  (document.getElementById('top-panel') as HTMLElement).style.display = 'none';
+});
+document.querySelectorAll('#quick-chat button').forEach((el) => {
+  el.addEventListener('click', () => {
+    net.sendChat((el as HTMLElement).dataset.msg ?? '');
+    sfx.tick();
+  });
+});
+
+// эмбиент: птицы днём
+setInterval(() => {
+  if (!joined) return;
+  if (nightK(net.serverNow()) < 0.3 && Math.random() < 0.5) sfx.bird();
+}, 14_000);
 document.getElementById('btn-inv')!.addEventListener('click', toggleInvPanel);
 document.getElementById('btn-bomb')!.addEventListener('click', () => {
   if (invGet(inv, 'bomb') > 0) {
@@ -1379,6 +1424,9 @@ function frame(): void {
         if (enemyInReach()) {
           net.sendAttack();          // жертву выбирает сервер по yaw
           sfx.swing();
+        } else if (activeTool === 'spear' && nearWater() && target === null && bagId === null) {
+          net.sendFish();            // рыбалка копьём у воды
+          sfx.swing();
         } else if (target !== null) {
           world.shakeNode(target);
           net.sendHit(target);
@@ -1496,7 +1544,7 @@ function frame(): void {
     }
   }
   remotes.update(serverNow - INTERP_DELAY_MS, dt);
-  world.update(t, dt, serverNow, selfState?.x ?? 0, selfState?.z ?? 0);
+  world.update(t, dt, serverNow, selfState?.x ?? 0, selfState?.z ?? 0, raining ? 1 : 0);
   renderer.render(world.scene, camera);
 
   infoAccum += dt;

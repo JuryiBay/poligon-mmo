@@ -52,6 +52,9 @@ export type ClientMsg =
   | { t: 'hit'; nodeId: number }
   | { t: 'attack' }
   | { t: 'shoot' }
+  | { t: 'throw' }
+  | { t: 'fish' }
+  | { t: 'top' }
   | { t: 'craft'; recipe: string }
   | { t: 'tool'; tool: string }
   | { t: 'equip'; item: string }
@@ -88,6 +91,8 @@ export type ServerMsg =
   | { t: 'vitals'; v: Vitals }
   | { t: 'gear'; items: string[] }
   | { t: 'chestInv'; id: number; inv: Inventory }
+  | { t: 'fishmiss' }
+  | { t: 'top'; rows: Array<{ name: string; kills: number }> }
   | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }
   | { t: 'hitmark'; damage: number }
   | { t: 'death'; by: string }

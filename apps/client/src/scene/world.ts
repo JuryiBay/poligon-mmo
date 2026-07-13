@@ -63,7 +63,11 @@ export class World {
     hemiInt: 0.24, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
   };
 
-  constructor(shadows: boolean) {
+  constructor(shadows: boolean, lowQ = false) {
+    if (lowQ) {
+      this.DAY.fogFar = 380;
+      this.NIGHT.fogFar = 280;
+    }
     this.scene.fog = new THREE.Fog(this.DAY.sky.clone(), this.DAY.fogNear, this.DAY.fogFar);
     this.scene.background = this.DAY.sky.clone();
 
@@ -537,7 +541,7 @@ export class World {
     }
   }
 
-  update(t: number, dt: number, serverNow: number, px = 0, pz = 0): void {
+  update(t: number, dt: number, serverNow: number, px = 0, pz = 0, rainK = 0): void {
     this.stepAnims(dt);
     this.flushDirty();
     const k = this.forcedNight ?? nightK(serverNow);
@@ -545,8 +549,10 @@ export class World {
     bg.copy(this.DAY.sky).lerp(this.NIGHT.sky, k);
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(bg);
-    fog.near = THREE.MathUtils.lerp(this.DAY.fogNear, this.NIGHT.fogNear, k);
-    fog.far = THREE.MathUtils.lerp(this.DAY.fogFar, this.NIGHT.fogFar, k);
+    const rainMul = 1 - rainK * 0.45; // в дождь видимость падает
+    fog.near = THREE.MathUtils.lerp(this.DAY.fogNear, this.NIGHT.fogNear, k) * rainMul;
+    fog.far = THREE.MathUtils.lerp(this.DAY.fogFar, this.NIGHT.fogFar, k) * rainMul;
+    if (rainK > 0) bg.lerp(new THREE.Color('#6f7d84'), rainK * 0.35);
     this.sun.color.copy(this.DAY.sunColor).lerp(this.NIGHT.sunColor, k);
     this.sun.intensity = THREE.MathUtils.lerp(this.DAY.sunInt, this.NIGHT.sunInt, k);
     this.sun.position.copy(this.DAY.sunPos).lerp(this.NIGHT.sunPos, k).add(this.sunAnchor.position.set(px, 0, pz));

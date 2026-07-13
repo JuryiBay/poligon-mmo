@@ -18,6 +18,7 @@ import {
   WOLF_BITE_RANGE, WOLF_BITE_DMG, WOLF_BITE_COOLDOWN_MS, ANIMAL_RESPAWN_MS,
   BOMB_FUSE_MS, BOMB_DAMAGE, BOMB_SPLASH_DAMAGE, BOMB_SPLASH_RADIUS, BOMB_PLANT_RANGE,
   REVOLVER_DAMAGE, REVOLVER_MAX_DIST, REVOLVER_HIT_RADIUS, REVOLVER_COOLDOWN_MS,
+  SPEAR_THROW_DMG, SPEAR_THROW_DIST, SPEAR_THROW_COOLDOWN_MS, FISH_CHANCE, FISH_COOLDOWN_MS,
   EAT_COOKED_GAIN, COOK_COOLDOWN_MS, FIRE_WARM_RADIUS as COOK_RADIUS,
   DECAY_HP_PER_TICK, MONUMENTS, RADIATION_DPS, CRATE_SPOTS, CRATE_RESPAWN_MS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
@@ -52,6 +53,8 @@ export interface GamePlayer {
   lastMeleeAt: number;
   lastShotAt: number;
   lastConsumeAt: number;
+  lastFishAt: number;
+  kills: number;
 }
 
 interface AnimalState {
@@ -153,6 +156,8 @@ export class Game {
       lastMeleeAt: 0,
       lastShotAt: 0,
       lastConsumeAt: 0,
+      lastFishAt: 0,
+      kills: 0,
     };
     this.players.set(id, player);
     return player;
@@ -390,6 +395,72 @@ export class Game {
       if (r) outcome = { victimId: `animal:${animalHit.id}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
     }
     return { outcome, from, to };
+  }
+
+  /** Метнуть копьё: летит по взгляду, падает мешком в точке (можно подобрать). */
+  throwSpear(shooterId: string, now: number):
+    | { outcome: DamageOutcome | null; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; bag: LootBag }
+    | null {
+    const a = this.players.get(shooterId);
+    if (!a || a.tool !== 'spear') return null;
+    if (invGet(a.inv, 'spear') <= 0) return null;
+    if (now - a.lastShotAt < SPEAR_THROW_COOLDOWN_MS) return null;
+    a.lastShotAt = now;
+    a.inv = invAdd(a.inv, 'spear', -1);
+    if (invGet(a.inv, 'spear') <= 0) a.tool = 'axe'; // копьё улетело — в руках топор
+
+    const { yaw, pitch } = a.state;
+    const dir = {
+      x: -Math.sin(yaw) * Math.cos(pitch),
+      y: Math.sin(pitch),
+      z: -Math.cos(yaw) * Math.cos(pitch),
+    };
+    const from = { x: a.state.x, y: a.state.y + 1.5, z: a.state.z };
+    const ray = (tx: number, ty: number, tz: number): number | null => {
+      const cx = tx - from.x, cy = ty - from.y, cz = tz - from.z;
+      const t = cx * dir.x + cy * dir.y + cz * dir.z;
+      if (t < 0.5 || t > SPEAR_THROW_DIST) return null;
+      const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
+      if (Math.sqrt(px * px + py * py + pz * pz) > 1.1) return null;
+      return t;
+    };
+    let victim: GamePlayer | null = null;
+    let animalHit: number | null = null;
+    let bestT = SPEAR_THROW_DIST;
+    for (const p of this.players.values()) {
+      if (p.id === shooterId || (a.tag && p.tag === a.tag)) continue;
+      const t = ray(p.state.x, p.state.y + 1.0, p.state.z);
+      if (t !== null && t < bestT) { bestT = t; victim = p; animalHit = null; }
+    }
+    for (const an of this.animals.values()) {
+      const t = ray(an.x, an.y + 0.6, an.z);
+      if (t !== null && t < bestT) { bestT = t; victim = null; animalHit = an.id; }
+    }
+    const lx = from.x + dir.x * bestT;
+    const lz = from.z + dir.z * bestT;
+    const ly = Math.max(groundAt(lx, lz, this.build.colliders()), 0.35);
+    let outcome: DamageOutcome | null = null;
+    if (victim) outcome = this.applyDamage(victim, SPEAR_THROW_DMG, now);
+    else if (animalHit !== null) {
+      const r = this.damageAnimal(animalHit, SPEAR_THROW_DMG, now);
+      if (r) outcome = { victimId: `animal:${animalHit}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
+    }
+    // копьё воткнулось — лежит мешком
+    const bag: LootBag = { id: ++this.bagSeq, x: lx, y: ly, z: lz, inv: { spear: 1 } };
+    this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
+    return { outcome, from, to: { x: lx, y: ly + 1, z: lz }, bag };
+  }
+
+  /** Рыбалка: копьём у воды. Иногда клюёт. */
+  fish(playerId: string, now: number): { inv: Inventory } | 'miss' | null {
+    const p = this.players.get(playerId);
+    if (!p || p.tool !== 'spear') return null;
+    if (now - p.lastFishAt < FISH_COOLDOWN_MS) return null;
+    if (terrainH(p.state.x, p.state.z) > WATER_LEVEL + 0.35) return null;
+    p.lastFishAt = now;
+    if (Math.random() > FISH_CHANCE) return 'miss';
+    p.inv = invAdd(p.inv, 'meat', 1);
+    return { inv: p.inv };
   }
 
   /** Крафт по рецепту. */

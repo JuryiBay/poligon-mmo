@@ -741,6 +741,47 @@ describe('Game', () => {
     expect(roof).toBeCloseTo(ceil!.s.y + 0.16, 1); // потолок.y уже включает высоту стены
   });
 
+  test('метание копья: расход, урон 60, копьё падает мешком — можно вернуть', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Метатель', 0.5, 'ток-м')!;
+    const v = g.addPlayer('v', 'Цель', 0.5, 'ток-ц')!;
+    a.inv = { spear: 1 };
+    g.setTool('a', 'spear');
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
+    v.state = { ...v.state, x: 0.3, z: -12, y: 1 };
+    const r = g.throwSpear('a', 10_000);
+    expect(r).not.toBeNull();
+    expect(r!.outcome!.hp).toBe(40);            // 100 − 60
+    expect(invGet(a.inv, 'spear')).toBe(0);     // улетело
+    expect(a.tool).toBe('axe');                 // в руках снова топор
+    expect(r!.bag.inv.spear).toBe(1);           // лежит мешком — подбери
+    expect(g.throwSpear('a', 20_000)).toBeNull(); // без копья не метнуть
+  });
+
+  test('рыбалка: только с копьём у воды, кулдаун', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Рыбак', 0.5)!;
+    p.inv = { spear: 1 };
+    g.setTool('a', 'spear');
+    p.state = { ...p.state, x: 0, z: 0 };
+    expect(g.fish('a', 1000)).toBeNull(); // в центре острова воды нет
+    const sp = findSpawn(0.5);
+    p.state = { ...p.state, x: sp.x * 1.12, z: sp.z * 1.12 };
+    let attempts = 0, caught = 0, t = 10_000;
+    for (let i = 0; i < 30; i++) {
+      const r = g.fish('a', t);
+      if (r !== null) {
+        attempts++;
+        if (r !== 'miss') caught++;
+      }
+      t += 3100;
+    }
+    expect(attempts).toBe(30);
+    expect(caught).toBeGreaterThan(0);
+    expect(g.fish('a', t)).not.toBeNull();
+    expect(g.fish('a', t + 100)).toBeNull(); // кулдаун
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

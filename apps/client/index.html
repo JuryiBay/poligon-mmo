@@ -172,7 +172,7 @@
   </div>
   <div id="hint" style="position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:13px;color:var(--paper);background:rgba(11,15,13,.6);padding:4px 10px;border:1px solid #35443a;display:none;"></div>
   <div id="hotkeys" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 118px);font-size:11px;color:var(--fog);background:rgba(11,15,13,.45);padding:4px 8px;line-height:1.7;">
-    <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">G</b> бомба · <b style="color:var(--paper)">M</b> карта · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
+    <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">Q</b> метнуть копьё · <b style="color:var(--paper)">G</b> бомба · <b style="color:var(--paper)">L</b> лидеры · <b style="color:var(--paper)">M</b> карта · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
   </div>
   <div id="inv-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:10px;background:linear-gradient(160deg,#1c2620,#141b17);border:1px solid #35443a;box-shadow:0 30px 80px rgba(0,0,0,.6);padding:16px 18px;z-index:22;">
     <div style="font-size:14px;letter-spacing:.12em;color:var(--rust);">🎒 РЮКЗАК <button id="inv-sort" style="pointer-events:auto;background:#1c2620;border:1px solid #35443a;color:var(--fog);font:inherit;font-size:10px;padding:3px 8px;cursor:pointer;margin-left:10px;">⇅ СОРТ</button> <span style="float:right;color:var(--fog);font-size:11px;">[TAB] закрыть</span></div>
@@ -207,6 +207,12 @@
     .gslot .gtag { position: absolute; top: 2px; left: 3px; font-size: 7px; color: var(--fog); letter-spacing: .05em; }
     .islot.empty, .gslot:not(.filled) { opacity: .55; cursor: default; }
   </style>
+  <div id="quick-chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 76px);display:flex;gap:4px;">
+    <button data-msg="👋 Мир! Не стреляй!" style="pointer-events:auto;font:inherit;font-size:11px;background:rgba(11,15,13,.6);border:1px solid #35443a;color:var(--paper);padding:4px 8px;cursor:pointer;">👋</button>
+    <button data-msg="⚔ В атаку!" style="pointer-events:auto;font:inherit;font-size:11px;background:rgba(11,15,13,.6);border:1px solid #35443a;color:var(--paper);padding:4px 8px;cursor:pointer;">⚔</button>
+    <button data-msg="🆘 Помогите! На меня напали!" style="pointer-events:auto;font:inherit;font-size:11px;background:rgba(11,15,13,.6);border:1px solid #35443a;color:var(--paper);padding:4px 8px;cursor:pointer;">🆘</button>
+    <button data-msg="🏠 Моя база рядом, заходи" style="pointer-events:auto;font:inherit;font-size:11px;background:rgba(11,15,13,.6);border:1px solid #35443a;color:var(--paper);padding:4px 8px;cursor:pointer;">🏠</button>
+  </div>
   <div id="chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 14px);width:min(320px,70vw);font-size:12px;line-height:1.5;">
     <div id="chat-log" style="display:flex;flex-direction:column;gap:2px;margin-bottom:6px;"></div>
     <input id="chat-input" maxlength="120" placeholder="Enter — чат"
@@ -230,6 +236,12 @@
     пристройки к дому сами выравниваются по высоте · потолку нужны 2 стены · двери — проём
   </div>
   <canvas id="map-canvas" width="640" height="640" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;max-width:min(88vw,88vh);max-height:min(88vw,88vh);border:2px solid #35443a;background:#0d181d;z-index:24;"></canvas>
+  <div id="top-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);z-index:24;">
+    <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🏆 ЛИДЕРЫ ПОЛИГОНА</div>
+    <div id="top-list" style="display:flex;flex-direction:column;font-size:13px;"></div>
+    <button id="top-close" style="pointer-events:auto;background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:8px;cursor:pointer;">ЗАКРЫТЬ</button>
+  </div>
+  <button id="btn-top" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 720px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🏆 [L]</button>
   <button id="btn-inv" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 620px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🎒 [TAB]</button>
   <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺 КАРТА [M]</button>
   <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨 КРАФТ [C]</button>
@@ -301,6 +313,7 @@
       <input type="range" id="sens" min="0.3" max="3" step="0.1">
     </label>
     <div class="row"><span>Инверсия Y</span><input type="checkbox" id="invy"></div>
+    <div class="row"><span>Эко-режим (слабый телефон)<br><small style="color:var(--fog)">вступит после перезахода</small></span><input type="checkbox" id="lowq"></div>
     <button id="btn-edit-layout" class="touch-only" style="pointer-events:auto;background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;padding:8px;cursor:pointer;">✥ РЕДАКТОР КНОПОК</button>
     <button id="set-close">ГОТОВО</button>
   </div>

@@ -185,6 +185,13 @@ export class Controller {
       sensVal.textContent = `×${this.sens.toFixed(1)}`;
       localStorage.setItem('p7.sens', String(this.sens));
     });
+    const lowq = document.getElementById('lowq') as HTMLInputElement | null;
+    if (lowq) {
+      lowq.checked = localStorage.getItem('p7.lowq') === '1';
+      lowq.addEventListener('change', () => {
+        localStorage.setItem('p7.lowq', lowq.checked ? '1' : '0');
+      });
+    }
     invy.addEventListener('change', () => {
       this.invertY = invy.checked;
       localStorage.setItem('p7.invy', this.invertY ? '1' : '0');

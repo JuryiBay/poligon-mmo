@@ -10,6 +10,8 @@ export interface NetEvents {
   onVitals(v: Vitals): void;
   onGear(items: string[]): void;
   onChestInv(id: number, inv: Inventory): void;
+  onFishMiss(): void;
+  onTop(rows: Array<{ name: string; kills: number }>): void;
   onShot(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): void;
   onBuilt(s: Structure): void;
   onDoorState(id: number, open: boolean): void;
@@ -60,6 +62,8 @@ export class Net {
         case 'vitals': this.events.onVitals(msg.v); break;
         case 'gear': this.events.onGear(msg.items); break;
         case 'chestInv': this.events.onChestInv(msg.id, msg.inv); break;
+        case 'fishmiss': this.events.onFishMiss(); break;
+        case 'top': this.events.onTop(msg.rows); break;
         case 'shot': this.events.onShot(msg.fx, msg.fy, msg.fz, msg.tx, msg.ty, msg.tz); break;
         case 'built': this.events.onBuilt(msg.s); break;
         case 'doorState': this.events.onDoorState(msg.id, msg.open); break;
@@ -136,6 +140,9 @@ export class Net {
   sendChestOpen(id: number): void { this.send({ t: 'chestOpen', id }); }
   sendChestPut(id: number, item: string): void { this.send({ t: 'chestPut', id, item }); }
   sendChestTake(id: number, item: string): void { this.send({ t: 'chestTake', id, item }); }
+  sendThrow(): void { this.send({ t: 'throw' }); }
+  sendFish(): void { this.send({ t: 'fish' }); }
+  sendTop(): void { this.send({ t: 'top' }); }
   sendDrink(): void { this.send({ t: 'drink' }); }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */

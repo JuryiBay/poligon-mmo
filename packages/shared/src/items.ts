@@ -88,6 +88,11 @@ export const REVOLVER_DAMAGE = 55;
 export const REVOLVER_MAX_DIST = 60;
 export const REVOLVER_HIT_RADIUS = 0.9;
 export const REVOLVER_COOLDOWN_MS = 600;
+export const SPEAR_THROW_DMG = 60;
+export const SPEAR_THROW_DIST = 28;
+export const SPEAR_THROW_COOLDOWN_MS = 1200;
+export const FISH_CHANCE = 0.35;
+export const FISH_COOLDOWN_MS = 3000;
 
 // ── выживание ────────────────────────────────────
 export const HUNGER_PER_SEC = 100 / (25 * 60);  // голод: ноль за 25 минут

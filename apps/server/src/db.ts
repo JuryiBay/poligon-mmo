@@ -33,6 +33,8 @@ export class Db {
     try { this.db.exec('ALTER TABLE structures ADD COLUMN open INTEGER DEFAULT 0'); } catch { /* есть */ }
     try { this.db.exec('ALTER TABLE structures ADD COLUMN owner TEXT'); } catch { /* есть */ }
     try { this.db.exec('ALTER TABLE structures ADD COLUMN storage TEXT'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE players ADD COLUMN kills INTEGER DEFAULT 0'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE players ADD COLUMN name TEXT'); } catch { /* есть */ }
     this.upsertPlayer = this.db.prepare(`
       INSERT INTO players (token, wood, stone, inv_json, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone,
@@ -99,6 +101,24 @@ export class Db {
       open: r.kind === 'door' ? !!r.open : undefined,
       ownerTag: r.owner ?? '',
     }));
+  }
+
+  addKill(token: string, name: string): void {
+    this.db.prepare(`
+      INSERT INTO players (token, wood, stone, inv_json, updated_at, kills, name)
+      VALUES (?, 0, 0, '{}', ?, 1, ?)
+      ON CONFLICT(token) DO UPDATE SET kills = COALESCE(kills, 0) + 1, name = excluded.name
+    `).run(token, Date.now(), name);
+  }
+
+  setName(token: string, name: string): void {
+    this.db.prepare('UPDATE players SET name = ? WHERE token = ?').run(name, token);
+  }
+
+  topKills(): Array<{ name: string; kills: number }> {
+    return this.db.prepare(
+      'SELECT COALESCE(name, ?) AS name, kills FROM players WHERE kills > 0 ORDER BY kills DESC LIMIT 10'
+    ).all('Гражданин') as Array<{ name: string; kills: number }>;
   }
 
   close(): void {
