@@ -43,6 +43,22 @@ app.post('/rooms', async (req) => {
   return { id: res.room.id };
 });
 
+app.post('/rooms/delete', async (req) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const roomId = typeof b.id === 'string' ? b.id : '';
+  const token = typeof b.token === 'string' ? b.token : '';
+  const r = rooms.get(roomId);
+  if (!r || r.official) return { error: 'нельзя удалить' };
+  if (!token || r.creatorToken !== token) return { error: 'это не твой сервер' };
+  // выкинуть игроков и удалить
+  for (const [sid, s] of sockets) {
+    if (s.roomId === roomId) { send(s.ws, { t: 'error', message: 'Сервер закрыт создателем' }); s.ws.close(); sockets.delete(sid); }
+  }
+  r.db?.close();
+  rooms.rooms.delete(roomId);
+  return { ok: true };
+});
+
 app.get('/healthz', async () => ({ ok: true, rooms: rooms.rooms.size }));
 app.get('/admin/stats', async (req) => {
   const key = (req.query as Record<string, string>).key;
@@ -159,7 +175,10 @@ wss.on('connection', (ws) => {
         structures: game.build.list(),
         bags: game.listBags(),
         hp: player.hp,
+        maxHp: player.maxHp,
         vitals: player.vitals,
+        xp: player.progress.xp,
+        skills: player.progress.skills,
       });
       const [me] = game.snapshotPlayers().filter((p) => p.id === id);
       broadcastRoom(r.id, { t: 'joined', p: me }, id);
@@ -209,6 +228,20 @@ wss.on('connection', (ws) => {
       if (res) { send(ws, { t: 'inv', inv: res.inv }); pst(res.inv); }
     } else if (msg.t === 'tool') {
       game.setTool(id, msg.tool);
+    } else if (msg.t === 'learn') {
+      const pr = game.learn(id, msg.skill);
+      if (pr) {
+        send(ws, { t: 'xp', xp: pr.xp, skills: pr.skills });
+        const p2 = game.players.get(id);
+        if (p2) send(ws, { t: 'hp', hp: p2.hp, max: p2.maxHp });
+      }
+    } else if (msg.t === 'skill') {
+      const res = game.useSkill(id, msg.which, Date.now());
+      if (res) {
+        bc({ t: 'skillfx', id, which: res.which });
+        const p2 = game.players.get(id);
+        if (res.hp !== undefined && p2) send(ws, { t: 'hp', hp: res.hp, max: p2.maxHp });
+      }
     } else if (msg.t === 'equip') {
       const items = game.equip(id, msg.item);
       if (items) send(ws, { t: 'gear', items });
@@ -329,6 +362,16 @@ function tickRoom(room: Room, dt: number, nowMs: number): void {
       if (ev.death.bag) bc({ t: 'bag', bag: ev.death.bag });
       const v = game.players.get(ev.id);
       if (v) persist(room, v.token, v.inv);
+    }
+  }
+
+  // рассылка накопленного опыта
+  for (const p of game.players.values()) {
+    if (p.xpDirty && !p.disconnected) {
+      p.xpDirty = false;
+      const w = wsOf(p.id);
+      if (w) send(w, { t: 'xp', xp: p.progress.xp, skills: p.progress.skills });
+      if (db && p.token) db.saveProgress(p.token, p.progress.xp, p.progress.skills);
     }
   }
 

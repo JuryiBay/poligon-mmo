@@ -52,6 +52,7 @@ export class RoomManager {
       db = new Db(dbPath ?? ':memory:');
       const game = new Game(config);
       for (const [tok, inv] of db.loadPlayers()) game.saveByToken(tok, inv);
+      for (const [tok, pr] of db.loadProgress()) game.saveProgress(tok, pr);
       game.restoreStructures(db.loadStructures());
       for (const [cid, cinv] of db.loadChestStorages()) game.chestStorage.set(cid, cinv);
       this.log?.info({ id, structures: game.build.list().length }, 'комната поднята');

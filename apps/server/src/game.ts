@@ -21,9 +21,12 @@ import {
   SPEAR_THROW_DMG, SPEAR_THROW_DIST, SPEAR_THROW_COOLDOWN_MS, FISH_CHANCE, FISH_COOLDOWN_MS,
   EAT_COOKED_GAIN, COOK_COOLDOWN_MS, FIRE_WARM_RADIUS as COOK_RADIUS,
   DECAY_HP_PER_TICK, MONUMENTS, RADIATION_DPS, CRATE_SPOTS, CRATE_RESPAWN_MS,
+  maxHpFor, dmgReduction, harvestMul, coldMul, drainMul, pointsAvailable, levelForXp,
+  SKILLS, BERSERK_MS, BERSERK_CD, BERSERK_MUL, HEAL_AMOUNT, HEAL_CD,
+  XP_HARVEST, XP_CRAFT, XP_BUILD, XP_KILL_PLAYER, XP_ANIMAL,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
-  type AnimalKind, type NetAnimal, type GearSlot,
+  type AnimalKind, type NetAnimal, type GearSlot, type Progress, type SkillId,
 } from '@p7/shared';
 
 const QUEUE_CAP = 60;           // максимум невыполненных команд в очереди
@@ -66,6 +69,12 @@ export interface GamePlayer {
   protUntil: number;       // grace-период: до этого времени PvP-урон не проходит
   disconnected: boolean;   // ждём реконнекта
   disconnectedAt: number;
+  progress: Progress;      // опыт + навыки
+  maxHp: number;
+  berserkUntil: number;
+  berserkCdUntil: number;
+  healCdUntil: number;
+  xpDirty: boolean;
 }
 
 export const GRACE_MS = 60_000;       // защита новичка/после респавна, мс
@@ -122,6 +131,51 @@ export class Game {
   readonly chestStorage = new Map<number, Inventory>();
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
+  private progressStore = new Map<string, Progress>();
+
+  /** Начислить опыт (с учётом множителя сервера). */
+  addXp(p: GamePlayer, base: number): void {
+    const before = levelForXp(p.progress.xp);
+    p.progress.xp += Math.round(base * this.config.xpMul);
+    p.xpDirty = true;
+    this.saveProgress(p.token, p.progress);
+    if (levelForXp(p.progress.xp) > before) p.maxHp = maxHpFor(p.progress.skills);
+  }
+
+  /** Вкачать навык (если есть очки и не максимум). */
+  learn(playerId: string, skillId: unknown): Progress | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof skillId !== 'string') return null;
+    const def = SKILLS.find((d) => d.id === skillId);
+    if (!def) return null;
+    if (pointsAvailable(p.progress) <= 0) return null;
+    const cur = p.progress.skills[def.id as SkillId] ?? 0;
+    if (cur >= def.max) return null;
+    p.progress.skills = { ...p.progress.skills, [def.id]: cur + 1 };
+    p.maxHp = maxHpFor(p.progress.skills);
+    if (p.hp > p.maxHp) p.hp = p.maxHp;
+    this.saveProgress(p.token, p.progress);
+    return p.progress;
+  }
+
+  /** Активный навык: берсерк / лечение. */
+  useSkill(playerId: string, which: unknown, now: number): { which: string; hp?: number } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof which !== 'string') return null;
+    if (which === 'berserk') {
+      if ((p.progress.skills.berserk ?? 0) < 1 || now < p.berserkCdUntil) return null;
+      p.berserkUntil = now + BERSERK_MS;
+      p.berserkCdUntil = now + BERSERK_CD;
+      return { which: 'berserk' };
+    }
+    if (which === 'heal') {
+      if ((p.progress.skills.heal ?? 0) < 1 || now < p.healCdUntil) return null;
+      p.healCdUntil = now + HEAL_CD;
+      p.hp = Math.min(p.maxHp, p.hp + HEAL_AMOUNT);
+      return { which: 'heal', hp: p.hp };
+    }
+    return null;
+  }
 
   /** Восстановление построек после рестарта. */
   restoreStructures(list: Structure[]): void {
@@ -145,6 +199,14 @@ export class Game {
     if (!token) return null;
     const stored = this.tokenStore.get(token);
     return stored ? { ...stored } : null; // копия — иначе две сессии делят один объект (дюп)
+  }
+
+  saveProgress(token: string | undefined, p: Progress): void {
+    if (token) this.progressStore.set(token, { xp: p.xp, skills: { ...p.skills } });
+  }
+  loadProgress(token: string | undefined): Progress {
+    const st = token ? this.progressStore.get(token) : undefined;
+    return st ? { xp: st.xp, skills: { ...st.skills } } : { xp: 0, skills: {} };
   }
 
   /** Активный игрок с таким токеном (для запрета двойного входа). */
@@ -186,7 +248,15 @@ export class Game {
       protUntil: Date.now() + GRACE_MS,
       disconnected: false,
       disconnectedAt: 0,
+      progress: this.loadProgress(token),
+      maxHp: PLAYER_MAX_HP,
+      berserkUntil: 0,
+      berserkCdUntil: 0,
+      healCdUntil: 0,
+      xpDirty: false,
     };
+    player.maxHp = maxHpFor(player.progress.skills);
+    player.hp = player.maxHp;
     this.players.set(id, player);
     return player;
   }
@@ -272,7 +342,8 @@ export class Game {
     p.lastHitAt = now;
     node.hp -= 1;
     const y = nodeYield(pl.kind);
-    p.inv = invAdd(p.inv, y.res, Math.round(y.amount * this.config.resMul));
+    p.inv = invAdd(p.inv, y.res, Math.round(y.amount * this.config.resMul * harvestMul(p.progress.skills)));
+    this.addXp(p, XP_HARVEST);
     const depleted = node.hp <= 0;
     if (depleted) node.respawnAt = now + NODE_RESPAWN_MS;
     return { gained: { res: y.res, amount: y.amount }, inv: p.inv, depleted };
@@ -324,13 +395,15 @@ export class Game {
       ownerTag: myTag,
     };
     this.build.add(s);
+    this.addXp(p, XP_BUILD);
     return { s, inv: p.inv };
   }
 
   /** Нанести урон; при смерти — мешок с лутом и респавн. */
   applyDamage(victim: GamePlayer, damage: number, now: number): DamageOutcome {
     const gearN = Object.keys(victim.gear).length;
-    victim.hp = Math.max(0, victim.hp - damage * (1 - GEAR_PROTECTION * gearN));
+    const reduce = Math.min(0.85, GEAR_PROTECTION * gearN + dmgReduction(victim.progress.skills));
+    victim.hp = Math.max(0, victim.hp - damage * (1 - reduce));
     if (victim.hp > 0) {
       return { victimId: victim.id, victimName: victim.name, hp: victim.hp, died: false, bag: null, respawn: null };
     }
@@ -354,7 +427,7 @@ export class Game {
       ? { x: bag2.gx * 2 + 1.2, y: bag2.y + 0.1, z: bag2.gz * 2, yaw: Math.atan2(bag2.gx * 2, bag2.gz * 2) }
       : (() => { const s2 = findSpawn(Math.random()); return { x: s2.x, y: s2.y, z: s2.z, yaw: Math.atan2(s2.x, s2.z) }; })();
     victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: sp.yaw, pitch: 0, grounded: true };
-    victim.hp = PLAYER_MAX_HP;
+    victim.hp = victim.maxHp;
     victim.protUntil = now + GRACE_MS; // защита после респавна
     victim.queue = [];
     victim.dtBudget = 0;
@@ -365,7 +438,9 @@ export class Game {
   private pvpDamage(attacker: GamePlayer, victim: GamePlayer, damage: number, now: number): DamageOutcome | null {
     attacker.protUntil = 0; // напал — потерял защиту новичка
     if (victim.protUntil > now) return null; // жертва под защитой
-    return this.applyDamage(victim, damage, now);
+    const out = this.applyDamage(victim, damage, now);
+    if (out.died) this.addXp(attacker, XP_KILL_PLAYER);
+    return out;
   }
 
   /**
@@ -379,6 +454,7 @@ export class Game {
     a.lastMeleeAt = now;
 
     const stats = TOOLS[a.tool];
+    const bers = now < a.berserkUntil ? BERSERK_MUL : 1;
     const fx = -Math.sin(a.state.yaw), fz = -Math.cos(a.state.yaw);
     let victim: GamePlayer | null = null;
     let bestDist = stats.range;
@@ -395,14 +471,15 @@ export class Game {
     if (!victim) {
       const animalId = this.animalInMelee(attackerId);
       if (animalId === null) return null;
-      const r = this.damageAnimal(animalId, stats.damage, now);
+      const r = this.damageAnimal(animalId, stats.damage * bers, now);
       if (!r) return null;
+      if (r.died) this.addXp(a, XP_ANIMAL[r.name === 'Олень' ? 'deer' : r.name === 'МЕДВЕДЬ' ? 'bear' : 'wolf'] ?? 12);
       return {
         victimId: `animal:${animalId}`, victimName: r.name,
         hp: 0, died: r.died, bag: r.bag, respawn: null,
       };
     }
-    return this.pvpDamage(a, victim, stats.damage, now);
+    return this.pvpDamage(a, victim, stats.damage * bers, now);
   }
 
   /**
@@ -555,6 +632,7 @@ export class Game {
     if (r.bench && !this.build.benchNear(p.state.x, p.state.z)) return null;
     if (!hasCost(p.inv, r.cost)) return null;
     p.inv = invAdd(applyCost(p.inv, r.cost), r.out, r.n);
+    this.addXp(p, XP_CRAFT);
     return { inv: p.inv, label: r.label };
   }
 
@@ -659,8 +737,9 @@ export class Game {
 
     for (const p of this.players.values()) {
       const v = p.vitals;
-      const hunger = Math.max(0, v.hunger - HUNGER_PER_SEC * step);
-      const thirst = Math.max(0, v.thirst - THIRST_PER_SEC * step);
+      const dm = drainMul(p.progress.skills);
+      const hunger = Math.max(0, v.hunger - HUNGER_PER_SEC * step * dm);
+      const thirst = Math.max(0, v.thirst - THIRST_PER_SEC * step * dm);
 
       const nearFire = fires.some((f) =>
         Math.hypot(f.x - p.state.x, f.z - p.state.z) <= FIRE_WARM_RADIUS);
@@ -670,7 +749,8 @@ export class Game {
       if (night) coldGain += COLD_GAIN_NIGHT * warmth;
       if (nearFire) coldGain = -COLD_DECAY * 1.6;
       else if (coldGain === 0) coldGain = -COLD_DECAY;
-      const cold = Math.min(100, Math.max(0, v.cold + coldGain * step));
+      const coldGainAdj = coldGain > 0 ? coldGain * coldMul(p.progress.skills) : coldGain;
+      const cold = Math.min(100, Math.max(0, v.cold + coldGainAdj * step));
 
       let damage = 0;
       let cause = '';

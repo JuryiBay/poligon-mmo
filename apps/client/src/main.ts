@@ -6,6 +6,7 @@ import {
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
   invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS, REVOLVER_COOLDOWN_MS, FIRE_WARM_RADIUS,
   tokenTag, structureCenter, WORLD_RADIUS, MONUMENTS,
+  SKILLS, levelForXp, pointsAvailable, xpForLevel, type Skills,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
@@ -168,7 +169,10 @@ let bobPhase = 0;      // фаза шага
 let stepAccum = 0;     // таймер звука шагов
 let inv: Inventory = { wood: 0, stone: 0 };
 let hp = PLAYER_MAX_HP;
+let maxHp = PLAYER_MAX_HP;
 let vitals: Vitals = { hunger: 100, thirst: 100, cold: 0 };
+let xp = 0;
+let skills: Skills = {};
 let activeTool: ToolId = 'axe';
 const depleted = new Set<number>();
 
@@ -231,7 +235,39 @@ function enemyInReach(): boolean {
 }
 
 function updateHpHud(): void {
-  (document.getElementById('hp-bar') as HTMLElement).style.width = `${hp}%`;
+  (document.getElementById('hp-bar') as HTMLElement).style.width = `${Math.max(0, Math.min(100, hp / maxHp * 100))}%`;
+  const lvl = levelForXp(xp);
+  const cur = xp - xpForLevel(lvl);
+  const need = xpForLevel(lvl + 1) - xpForLevel(lvl);
+  (document.getElementById('xp-bar') as HTMLElement).style.width = `${Math.min(100, cur / need * 100)}%`;
+  (document.getElementById('lvl-num') as HTMLElement).textContent = `ур.${lvl}`;
+  const pts = pointsAvailable({ xp, skills });
+  const badge = document.getElementById('skill-badge') as HTMLElement;
+  badge.style.display = pts > 0 ? 'inline' : 'none';
+  badge.textContent = `+${pts}`;
+}
+
+function renderSkillTree(): void {
+  const grid = document.getElementById('skill-grid') as HTMLElement;
+  grid.innerHTML = '';
+  const pts = pointsAvailable({ xp, skills });
+  (document.getElementById('skill-pts') as HTMLElement).textContent = `Очков: ${pts} · Уровень ${levelForXp(xp)}`;
+  for (const def of SKILLS) {
+    const rank = (skills as Record<string, number>)[def.id] ?? 0;
+    const cell = document.createElement('div');
+    cell.style.cssText = `border:1px solid ${rank>0?'#e0622d':'#35443a'};background:rgba(11,15,13,.6);padding:8px 10px;display:flex;flex-direction:column;gap:2px;${pts>0 && rank<def.max ? 'cursor:pointer;' : ''}`;
+    cell.innerHTML = `<div style="font-size:13px;">${def.icon} <b>${def.name}</b> <span style="color:var(--fog);">${rank}/${def.max}</span>${def.active?' <span style="color:#7fb4c9;">актив</span>':''}</div><div style="font-size:10px;color:var(--fog);">${def.desc}</div>`;
+    if (pts > 0 && rank < def.max) {
+      cell.addEventListener('click', () => { net.sendLearn(def.id); sfx.tick(); });
+    }
+    grid.appendChild(cell);
+  }
+}
+function toggleSkillPanel(): void {
+  const p = document.getElementById('skill-panel') as HTMLElement;
+  const open = p.style.display !== 'flex';
+  p.style.display = open ? 'flex' : 'none';
+  if (open) { renderSkillTree(); releaseCursor(); }
 }
 
 // стройка
@@ -568,7 +604,8 @@ function addChatLine(from: string, text: string, system = false): void {
 }
 
 const net = new Net({
-  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp, myVitals) {
+  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp, myMaxHp, myVitals, myXp, mySkills) {
+    maxHp = myMaxHp; xp = myXp; skills = mySkills;
     vitals = myVitals;
     updateVitalsHud();
     for (const s of structures) {
@@ -621,8 +658,9 @@ const net = new Net({
     structMeshes.add(s);
     sfx.hitWood();
   },
-  onHp(newHp) {
+  onHp(newHp, mx) {
     hp = newHp;
+    if (mx) maxHp = mx;
     updateHpHud();
     sfx.hurt();
     const flash = document.getElementById('dmg-flash') as HTMLElement;
@@ -716,6 +754,23 @@ const net = new Net({
     panel.style.display = 'flex';
     releaseCursor();
     renderChestPanel();
+  },
+  onXp(newXp, newSkills) {
+    const before = levelForXp(xp);
+    xp = newXp; skills = newSkills;
+    updateHpHud();
+    const sp = document.getElementById('skill-panel') as HTMLElement;
+    if (sp.style.display === 'flex') renderSkillTree();
+    if (levelForXp(xp) > before) { floatText(`⭐ УРОВЕНЬ ${levelForXp(xp)}!`); sfx.loot(); }
+  },
+  onSkillFx(sid, which) {
+    if (sid === selfId) {
+      if (which === 'berserk') { floatText('⚔️ БЕРСЕРК!'); kick = -0.05; }
+      else floatText('➕ +40 HP');
+      sfx.bang();
+    } else {
+      remotes.wound(sid, false); // лёгкая вспышка у чужого (эффект каста)
+    }
   },
   onGear(items) {
     gear = items;
@@ -834,6 +889,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'Escape') closeChestPanel();
   if (e.code === 'KeyM' && joined) toggleMap();
+  if (e.code === 'KeyK' && joined) toggleSkillPanel();
+  if (e.code === 'KeyZ' && joined) net.sendSkill('berserk');
+  if (e.code === 'KeyX' && joined) net.sendSkill('heal');
   if (e.code === 'KeyQ' && joined && activeTool === 'spear' && invGet(inv, 'spear') > 0) {
     net.sendThrow();
     kick = -0.08;
@@ -1001,6 +1059,10 @@ function toggleMap(): void {
 document.getElementById('btn-map')!.addEventListener('click', toggleMap);
 (document.getElementById('map-canvas') as HTMLElement).addEventListener('click', () => { if (mapOpen) toggleMap(); });
 document.getElementById('btn-top')?.addEventListener('click', () => net.sendTop());
+document.getElementById('btn-skills')?.addEventListener('click', toggleSkillPanel);
+document.getElementById('skill-close')?.addEventListener('click', toggleSkillPanel);
+document.getElementById('btn-berserk')?.addEventListener('click', () => net.sendSkill('berserk'));
+document.getElementById('btn-heal')?.addEventListener('click', () => net.sendSkill('heal'));
 document.getElementById('top-close')?.addEventListener('click', () => {
   (document.getElementById('top-panel') as HTMLElement).style.display = 'none';
 });
@@ -1378,6 +1440,17 @@ async function loadRooms(): Promise<void> {
         (document.getElementById('lobby') as HTMLElement).style.display = 'none';
       });
       list.appendChild(row);
+      if (!r.official && r.id === localStorage.getItem('p7.myroom')) {
+        const del = document.createElement('button');
+        del.textContent = '🗑 удалить мой сервер';
+        del.style.cssText = 'background:#2a1512;border:1px solid #7d3a1e;color:#c9503e;font:inherit;font-size:12px;padding:6px 10px;cursor:pointer;pointer-events:auto;';
+        del.addEventListener('click', async () => {
+          await fetch('/rooms/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: r.id, token: guestToken }) });
+          localStorage.removeItem('p7.myroom');
+          loadRooms();
+        });
+        list.appendChild(del);
+      }
     }
     if (data.rooms.length === 0) list.innerHTML = '<div style="color:var(--fog)">пока нет серверов</div>';
   } catch {
@@ -1421,6 +1494,7 @@ function initLobby(): void {
       const data = await resp.json() as { id?: string; error?: string };
       if (data.error) { err.textContent = data.error; return; }
       selectedRoom = { id: data.id!, name: body.name || 'Мой сервер', locked: body.password.length > 0 };
+      localStorage.setItem('p7.myroom', data.id!);
       (document.getElementById('sel-server') as HTMLElement).textContent = selectedRoom.name;
       lobby.style.display = 'none';
       err.textContent = '';

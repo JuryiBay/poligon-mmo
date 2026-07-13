@@ -2,6 +2,7 @@
 import type { InputCmd } from './sim.js';
 import type { Structure, StructKind, EdgeType } from './build.js';
 import type { Inventory, Vitals, NetAnimal } from './items.js';
+import type { Skills } from './skills.js';
 
 export type { Inventory } from './items.js';
 
@@ -59,6 +60,8 @@ export type ClientMsg =
   | { t: 'craft'; recipe: string }
   | { t: 'tool'; tool: string }
   | { t: 'equip'; item: string }
+  | { t: 'learn'; skill: string }
+  | { t: 'skill'; which: string }
   | { t: 'drop'; item: string; n: number }
   | { t: 'eat' }
   | { t: 'cook' }
@@ -75,7 +78,7 @@ export type ClientMsg =
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; vitals: Vitals }
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; maxHp: number; vitals: Vitals; xp: number; skills: Skills }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
   | { t: 'snap'; time: number; last: number; players: NetPlayer[]; animals: NetAnimal[] }
@@ -88,7 +91,9 @@ export type ServerMsg =
   | { t: 'structGone'; id: number }
   | { t: 'boom'; x: number; y: number; z: number }
   | { t: 'planted'; id: number; at: number }
-  | { t: 'hp'; hp: number }
+  | { t: 'hp'; hp: number; max?: number }
+  | { t: 'xp'; xp: number; skills: Skills }
+  | { t: 'skillfx'; id: string; which: string }
   | { t: 'vitals'; v: Vitals }
   | { t: 'gear'; items: string[] }
   | { t: 'chestInv'; id: number; inv: Inventory }

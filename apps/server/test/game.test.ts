@@ -879,6 +879,47 @@ describe('Game', () => {
     expect(g.disconnectedByToken('ток-р')).toBeUndefined();
   });
 
+  test('прокачка: XP за добычу/крафт, уровни дают очки, навык вкачивается и даёт эффект', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Качок', 0.5, 'ток-к')!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    // фарм = опыт
+    const node = g.placements[0];
+    p.state = { ...p.state, x: node.x + 1, z: node.z + 1 };
+    for (let i = 0, t = 1000; i < 5; i++, t += 500) g.hit('a', 0, t);
+    expect(p.progress.xp).toBeGreaterThan(0);
+    // накрутим опыта на уровень
+    g.addXp(p, 4000); // lvl 10
+    const pts = g.learn('a', 'tough');
+    expect(pts).not.toBeNull();
+    expect(p.progress.skills.tough).toBe(1);
+    expect(p.maxHp).toBe(115); // 100 + 15
+    // мусорный/несуществующий навык — отказ
+    expect(g.learn('a', 'ракета')).toBeNull();
+  });
+
+  test('активки: берсерк усиливает удар, лечение восстанавливает hp, кулдаун', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Воин', 0.5, 'ток-в')!;
+    a.progress.skills = { berserk: 1, heal: 1 };
+    a.maxHp = 100; a.hp = 50;
+    // лечение
+    const h = g.useSkill('a', 'heal', 1000);
+    expect(h).not.toBeNull();
+    expect(a.hp).toBe(90);
+    expect(g.useSkill('a', 'heal', 1100)).toBeNull(); // кулдаун
+    // берсерк усиливает урон по врагу
+    const v = g.addPlayer('v', 'Жертва', 0.5, 'ток-ж')!;
+    a.protUntil = 0; v.protUntil = 0;
+    g.setTool('a', 'axe');
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    v.state = { ...v.state, x: 0, z: -1.5, y: a.state.y };
+    g.useSkill('a', 'berserk', 5000);
+    const r = g.melee('a', 5100);
+    expect(r).not.toBeNull();
+    expect(v.hp).toBe(100 - Math.round(25 * 1.6)); // топор 25 × берсерк 1.6 = 40
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

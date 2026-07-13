@@ -2,11 +2,13 @@
 import {
   PROTOCOL_VERSION,
   type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
-  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type NetAnimal,
+  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type NetAnimal, type Skills,
 } from '@p7/shared';
 
 export interface NetEvents {
-  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number, vitals: Vitals): void;
+  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number, maxHp: number, vitals: Vitals, xp: number, skills: Skills): void;
+  onXp(xp: number, skills: Skills): void;
+  onSkillFx(id: string, which: string): void;
   onVitals(v: Vitals): void;
   onGear(items: string[]): void;
   onChestInv(id: number, inv: Inventory): void;
@@ -17,7 +19,7 @@ export interface NetEvents {
   onDoorState(id: number, open: boolean): void;
   onStructHp(id: number, hp: number, max: number): void;
   onStructGone(id: number): void;
-  onHp(hp: number): void;
+  onHp(hp: number, max?: number): void;
   onHitmark(damage: number, head: boolean): void;
   onWound(id: string, head: boolean): void;
   onReconnecting(): void;
@@ -68,7 +70,7 @@ export class Net {
           if (this.everWelcomed) this.events.onReconnected();
           this.everWelcomed = true;
           this.timeOffset = msg.time - Date.now();
-          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp, msg.vitals);
+          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp, msg.maxHp, msg.vitals, msg.xp, msg.skills);
           break;
         case 'vitals': this.events.onVitals(msg.v); break;
         case 'gear': this.events.onGear(msg.items); break;
@@ -80,7 +82,9 @@ export class Net {
         case 'doorState': this.events.onDoorState(msg.id, msg.open); break;
         case 'structHp': this.events.onStructHp(msg.id, msg.hp, msg.max); break;
         case 'structGone': this.events.onStructGone(msg.id); break;
-        case 'hp': this.events.onHp(msg.hp); break;
+        case 'hp': this.events.onHp(msg.hp, msg.max); break;
+        case 'xp': this.events.onXp(msg.xp, msg.skills); break;
+        case 'skillfx': this.events.onSkillFx(msg.id, msg.which); break;
         case 'hitmark': this.events.onHitmark(msg.damage, !!msg.head); break;
         case 'wound': this.events.onWound(msg.id, msg.head); break;
         case 'death': this.events.onDeath(msg.by); break;
@@ -163,6 +167,8 @@ export class Net {
   sendThrow(): void { this.send({ t: 'throw' }); }
   sendFish(): void { this.send({ t: 'fish' }); }
   sendTop(): void { this.send({ t: 'top' }); }
+  sendLearn(skill: string): void { this.send({ t: 'learn', skill }); }
+  sendSkill(which: string): void { this.send({ t: 'skill', which }); }
   sendDrink(): void { this.send({ t: 'drink' }); }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */

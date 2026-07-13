@@ -1,7 +1,7 @@
 // Персистентность: SQLite (better-sqlite3, синхронный — идеально для тика).
 // На Railway хранится на volume (/data), локально — файл рядом.
 import Database from 'better-sqlite3';
-import { invGet, structMaxHp, type Inventory, type Structure, type StructKind, type EdgeType } from '@p7/shared';
+import { invGet, structMaxHp, type Inventory, type Structure, type StructKind, type EdgeType, type Skills } from '@p7/shared';
 
 export class Db {
   private db: Database.Database;
@@ -37,6 +37,8 @@ export class Db {
     try { this.db.exec('ALTER TABLE structures ADD COLUMN storage TEXT'); } catch { /* есть */ }
     try { this.db.exec('ALTER TABLE players ADD COLUMN kills INTEGER DEFAULT 0'); } catch { /* есть */ }
     try { this.db.exec('ALTER TABLE players ADD COLUMN name TEXT'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE players ADD COLUMN xp INTEGER DEFAULT 0'); } catch { /* есть */ }
+    try { this.db.exec('ALTER TABLE players ADD COLUMN skills TEXT'); } catch { /* есть */ }
     this.upsertPlayer = this.db.prepare(`
       INSERT INTO players (token, wood, stone, inv_json, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone,
@@ -131,6 +133,25 @@ export class Db {
     return this.db.prepare(
       'SELECT COALESCE(name, ?) AS name, kills FROM players WHERE kills > 0 ORDER BY kills DESC LIMIT 10'
     ).all('Гражданин') as Array<{ name: string; kills: number }>;
+  }
+
+  saveProgress(token: string, xp: number, skills: Skills): void {
+    this.db.prepare(`
+      INSERT INTO players (token, wood, stone, inv_json, updated_at, xp, skills)
+      VALUES (?, 0, 0, '{}', ?, ?, ?)
+      ON CONFLICT(token) DO UPDATE SET xp = excluded.xp, skills = excluded.skills
+    `).run(token, Date.now(), xp, JSON.stringify(skills));
+  }
+
+  loadProgress(): Map<string, { xp: number; skills: Skills }> {
+    const rows = this.db.prepare('SELECT token, xp, skills FROM players WHERE xp > 0').all() as Array<{ token: string; xp: number; skills: string | null }>;
+    const out = new Map<string, { xp: number; skills: Skills }>();
+    for (const r of rows) {
+      let skills: Skills = {};
+      try { if (r.skills) skills = JSON.parse(r.skills) as Skills; } catch { /* пусто */ }
+      out.set(r.token, { xp: r.xp ?? 0, skills });
+    }
+    return out;
   }
 
   close(): void {
