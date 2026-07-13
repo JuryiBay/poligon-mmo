@@ -42,6 +42,14 @@ export function groundAt(x: number, z: number, build?: BuildColliders): number {
         floor = f.y;
       }
     }
+    for (const r of build.ramps) {
+      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+        const c = r.axis === 'z' ? z : x;
+        const tt = Math.min(1, Math.max(0, Math.abs(c - r.c0) / 2));
+        const y = r.y0 + (r.y1 - r.y0) * tt;
+        if (y > floor) floor = y;
+      }
+    }
   }
   return floor;
 }

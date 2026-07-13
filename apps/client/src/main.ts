@@ -339,7 +339,7 @@ function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: E
   const az = selfState.z + fz * dist;
 
   let gx: number, gz: number, et: EdgeType | null = null;
-  if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door') {
+  if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door' || selectedPiece === 'ramp') {
     // магнит: перебираем рёбра вокруг прицела, валидные притягивают сильнее
     const cgx = Math.round(ax / CELL), cgz = Math.round(az / CELL);
     let best: { et: EdgeType; ex: number; ez: number } | null = null;
@@ -421,7 +421,7 @@ function updateSnapGuides(dt: number): void {
   for (let dx = -R; dx <= R; dx++) {
     for (let dz = -R; dz <= R; dz++) {
       const cx = pgx + dx, cz = pgz + dz;
-      if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door') {
+      if (selectedPiece === 'wall' || selectedPiece === 'doorway' || selectedPiece === 'door' || selectedPiece === 'ramp') {
         for (const c of [
           { et: 'h' as EdgeType, x1: cx * CELL - 1, z1: cz * CELL - 1, x2: cx * CELL + 1, z2: cz * CELL - 1 },
           { et: 'v' as EdgeType, x1: cx * CELL - 1, z1: cz * CELL - 1, x2: cx * CELL - 1, z2: cz * CELL + 1 },
@@ -786,7 +786,7 @@ window.addEventListener('keydown', (e) => {
   if (buildMode) {
     const map: Record<string, StructKind> = {
       Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling', Digit5: 'campfire',
-      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench', Digit9: 'sleepbag',
+      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench', Digit9: 'sleepbag', Digit0: 'chest', Minus: 'ramp',
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {

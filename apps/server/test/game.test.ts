@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   WALK_SPEED, RUN_SPEED, nodeMaxHp, NODE_RESPAWN_MS, HARVEST_COOLDOWN_MS,
-  invGet, findSpawn,
+  invGet, findSpawn, groundAt as groundAtT,
   type InputCmd,
 } from '@p7/shared';
 import { Game } from '../src/game.js';
@@ -714,6 +714,31 @@ describe('Game', () => {
     expect(bag).not.toBeNull();
     expect(bag!.inv.meat).toBe(10);
     expect(bag!.inv.hide).toBe(6);
+  });
+
+  test('рампа: ставится на край фундамента, по ней заходишь на крышу', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Кровельщик', 0.5, 'ток')!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 1000 };
+    g.place('a', 'foundation', 10, 10, null, 1000);
+    g.place('a', 'wall', 10, 10, 'h', 2000);   // север
+    g.place('a', 'wall', 10, 10, 'v', 3000);   // запад
+    const ceil = g.place('a', 'ceiling', 10, 10, null, 4000);
+    expect(ceil).not.toBeNull();
+    // рампа на южное ребро (снаружи земля)
+    const ramp = g.place('a', 'ramp', 10, 11, 'h', 5000);
+    expect(ramp).not.toBeNull();
+    // между двумя фундаментами рампу не поставить
+    g.place('a', 'foundation', 11, 10, null, 6000);
+    expect(g.build.canPlace('ramp', 11, 10, 'v')).toBeNull();
+    // физика: пол рампы поднимается, крыша ходибельна
+    const col = g.build.colliders();
+    const yLow = groundAtT(20, 23.5, col);
+    const yMid = groundAtT(20, 22, col);
+    const roof = groundAtT(20, 20, col);
+    expect(yMid).toBeGreaterThan(yLow + 0.8);
+    expect(roof).toBeCloseTo(ceil!.s.y + 0.16, 1); // потолок.y уже включает высоту стены
   });
 
   test('инвентарь переживает релог по гостевому токену', () => {

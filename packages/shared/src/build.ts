@@ -10,7 +10,7 @@ export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
 
-export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench' | 'sleepbag' | 'chest';
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench' | 'sleepbag' | 'chest' | 'ramp';
 export type EdgeType = 'h' | 'v';
 
 export const BUILD_COST: Record<StructKind, Cost> = {
@@ -24,6 +24,7 @@ export const BUILD_COST: Record<StructKind, Cost> = {
   workbench: { wood: 100, stone: 50 },
   sleepbag: { wood: 40, hide: 2 },
   chest: { wood: 100 },
+  ramp: { wood: 60 },
 };
 
 /** Прочность построек (рейды: бей — сломается). */
@@ -36,6 +37,7 @@ export function structMaxHp(kind: StructKind): number {
     case 'workbench': return 250;
     case 'sleepbag': return 80;
     case 'chest': return 200;
+    case 'ramp': return 200;
     case 'campfire': return 100;
   }
 }
@@ -70,9 +72,18 @@ export function tokenTag(token: string | undefined): string {
 
 export interface FloorRect extends Aabb { y: number }
 
+/** Наклонный пол рампы: высота интерполируется вдоль оси. */
+export interface RampRect extends Aabb {
+  axis: 'x' | 'z';
+  c0: number;   // координата нижнего края
+  y0: number;   // высота внизу
+  y1: number;   // высота наверху
+}
+
 export interface BuildColliders {
   aabbs: Aabb[];
   floors: FloorRect[];
+  ramps: RampRect[];
 }
 
 const ground = (x: number, z: number) => Math.max(terrainH(x, z), MIN_FLOOR);
@@ -90,7 +101,7 @@ export function foundationSurvey(gx: number, gz: number): { top: number; slope: 
 
 /** Мировая позиция центра детали (для дальности и призрака). */
 export function structureCenter(kind: StructKind, gx: number, gz: number, et: EdgeType | null): { x: number; z: number } {
-  if (kind === 'wall' || kind === 'doorway' || kind === 'door') {
+  if (kind === 'wall' || kind === 'doorway' || kind === 'door' || kind === 'ramp') {
     return et === 'h'
       ? { x: gx * CELL, z: gz * CELL - 1 }
       : { x: gx * CELL - 1, z: gz * CELL };
@@ -111,6 +122,7 @@ export class BuildState {
   private workbenches = new Map<string, Structure>();
   private sleepbags = new Map<string, Structure>();
   private chests = new Map<string, Structure>();
+  private ramps = new Map<string, Structure>();
   readonly all = new Map<number, Structure>();
   private cache: BuildColliders | null = null;
 
@@ -126,6 +138,7 @@ export class BuildState {
     else if (s.kind === 'workbench') this.workbenches.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'sleepbag') this.sleepbags.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'chest') this.chests.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'ramp') this.ramps.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     else if (s.kind === 'door') this.doors.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     else this.walls.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     this.cache = null;
@@ -144,6 +157,7 @@ export class BuildState {
     else if (s.kind === 'workbench') this.workbenches.delete(fk);
     else if (s.kind === 'sleepbag') this.sleepbags.delete(fk);
     else if (s.kind === 'chest') this.chests.delete(fk);
+    else if (s.kind === 'ramp') this.ramps.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     else if (s.kind === 'door') this.doors.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     else this.walls.delete(BuildState.wKey(s.et as EdgeType, s.gx, s.gz));
     this.cache = null;
@@ -187,6 +201,9 @@ export class BuildState {
     if (kind === 'wall' || kind === 'doorway') {
       if (et && this.wallAt(et, gx, gz)) return 'ребро занято';
       return 'нужен фундамент — целься в его край';
+    }
+    if (kind === 'ramp') {
+      return 'рампа — на КРАЙ фундамента, где с другой стороны земля';
     }
     if (kind === 'door') {
       if (et && this.doorAt(et, gx, gz)) return 'дверь уже стоит';
@@ -320,6 +337,16 @@ export class BuildState {
       return this.wallBase(et, gx, gz);
     }
 
+    if (kind === 'ramp') {
+      if (et !== 'h' && et !== 'v') return null;
+      if (this.wallAt(et, gx, gz) || this.ramps.get(BuildState.wKey(et, gx, gz))) return null;
+      const cells: Array<[number, number]> = et === 'h' ? [[gx, gz], [gx, gz - 1]] : [[gx, gz], [gx - 1, gz]];
+      const fA = this.foundationAt(cells[0][0], cells[0][1]);
+      const fB = this.foundationAt(cells[1][0], cells[1][1]);
+      if (!!fA === !!fB) return null; // нужен фундамент ровно с ОДНОЙ стороны
+      return (fA ?? fB)!.y;
+    }
+
     if (kind === 'door') {
       if (et !== 'h' && et !== 'v') return null;
       const frame = this.wallAt(et, gx, gz);
@@ -395,6 +422,39 @@ export class BuildState {
         ? { minX: cx - DOOR_HALF, maxX: cx + DOOR_HALF, minZ: cz - T2, maxZ: cz + T2 }
         : { minX: cx - T2, maxX: cx + T2, minZ: cz - DOOR_HALF, maxZ: cz + DOOR_HALF });
     }
+    const ramps: RampRect[] = [];
+    for (const r of this.ramps.values()) {
+      const topY = r.y + WALL_H + 0.16;
+      const lowY = r.y - 0.1;
+      if (r.et === 'h') {
+        // ребро z = gz*2-1; фундамент с одной стороны — рампа в клетке без него
+        const fSouth = this.foundationAt(r.gx, r.gz);
+        const zEdge = r.gz * CELL - 1;
+        const dir = fSouth ? -1 : 1; // рампа снаружи фундамента
+        ramps.push({
+          minX: r.gx * CELL - 0.95, maxX: r.gx * CELL + 0.95,
+          minZ: Math.min(zEdge, zEdge + dir * 2), maxZ: Math.max(zEdge, zEdge + dir * 2),
+          axis: 'z', c0: zEdge + dir * 2, y0: lowY, y1: topY,
+        });
+      } else {
+        const fEast = this.foundationAt(r.gx, r.gz);
+        const xEdge = r.gx * CELL - 1;
+        const dir = fEast ? -1 : 1;
+        ramps.push({
+          minX: Math.min(xEdge, xEdge + dir * 2), maxX: Math.max(xEdge, xEdge + dir * 2),
+          minZ: r.gz * CELL - 0.95, maxZ: r.gz * CELL + 0.95,
+          axis: 'x', c0: xEdge + dir * 2, y0: lowY, y1: topY,
+        });
+      }
+    }
+    // потолки — это полы второго уровня (крыша-площадка)
+    for (const c of this.ceilings.values()) {
+      floors.push({
+        minX: c.gx * CELL - 1, maxX: c.gx * CELL + 1,
+        minZ: c.gz * CELL - 1, maxZ: c.gz * CELL + 1,
+        y: c.y + 0.16,
+      });
+    }
     const T = 0.13; // полутолщина стены
     for (const w of this.walls.values()) {
       const cx = w.et === 'h' ? w.gx * CELL : w.gx * CELL - 1;
@@ -414,7 +474,7 @@ export class BuildState {
         }
       }
     }
-    this.cache = { aabbs, floors };
+    this.cache = { aabbs, floors, ramps };
     return this.cache;
   }
 }

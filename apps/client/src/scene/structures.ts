@@ -112,6 +112,21 @@ export function buildStructureMesh(
     g.position.set(gx * CELL, y, gz * CELL);
     return g;
   }
+  if (kind === 'ramp') {
+    // наклонный настил: от земли на кромку крыши
+    const slopeLen = Math.sqrt(2 * 2 + (WALL_H + 0.16) * (WALL_H + 0.16));
+    const deck = box(1.9, 0.12, slopeLen, m2, 0, 0, 0, shadows);
+    deck.rotation.x = Math.atan2(WALL_H + 0.16, 2);
+    deck.position.set(0, (WALL_H + 0.16) / 2, -1);
+    g.add(deck);
+    if (et === 'h') {
+      g.position.set(gx * CELL, y, gz * CELL - 1);
+    } else {
+      g.rotation.y = Math.PI / 2;
+      g.position.set(gx * CELL - 1, y, gz * CELL);
+    }
+    return g;
+  }
   if (kind === 'chest') {
     const body = box(1.0, 0.6, 0.7, m1, 0, 0.3, 0, shadows);
     g.add(body);

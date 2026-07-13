@@ -225,7 +225,7 @@ export class Game {
     if (!p) return null;
     if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling'
       && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard' && kind !== 'workbench'
-      && kind !== 'sleepbag' && kind !== 'chest') return null;
+      && kind !== 'sleepbag' && kind !== 'chest' && kind !== 'ramp') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
