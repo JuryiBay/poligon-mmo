@@ -1,6 +1,7 @@
 // Снап-стройка: сетка 2×2 м, детали щёлкают по ячейкам и рёбрам.
 // Один и тот же код валидирует постройку на сервере и рисует призрак на клиенте.
 import { terrainH, MIN_FLOOR, WORLD_RADIUS, STATIC_COLLIDERS, type Aabb } from './world.js';
+import type { Cost } from './items.js';
 
 export const CELL = 2;                 // размер ячейки, м
 export const WALL_H = 2.5;             // высота стены, м
@@ -9,14 +10,15 @@ export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
 
-export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling';
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire';
 export type EdgeType = 'h' | 'v';
 
-export const BUILD_COST: Record<StructKind, number> = {
-  foundation: 100,
-  wall: 50,
-  doorway: 50,
-  ceiling: 50,
+export const BUILD_COST: Record<StructKind, Cost> = {
+  foundation: { wood: 100 },
+  wall: { wood: 50 },
+  doorway: { wood: 50 },
+  ceiling: { wood: 50 },
+  campfire: { wood: 100, stone: 20 },
 };
 
 export interface Structure {
@@ -65,6 +67,7 @@ export class BuildState {
   private foundations = new Map<string, Structure>();
   private walls = new Map<string, Structure>();
   private ceilings = new Map<string, Structure>();
+  private campfires = new Map<string, Structure>();
   readonly all = new Map<number, Structure>();
   private cache: BuildColliders | null = null;
 
@@ -75,8 +78,16 @@ export class BuildState {
     this.all.set(s.id, s);
     if (s.kind === 'foundation') this.foundations.set(BuildState.fKey(s.gx, s.gz), s);
     else if (s.kind === 'ceiling') this.ceilings.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'campfire') this.campfires.set(BuildState.fKey(s.gx, s.gz), s);
     else this.walls.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
     this.cache = null;
+  }
+
+  /** Позиции костров — для тепла и света. */
+  firePositions(): Array<{ x: number; z: number; y: number }> {
+    return Array.from(this.campfires.values()).map((s) => ({
+      x: s.gx * CELL, z: s.gz * CELL, y: s.y,
+    }));
   }
 
   list(): Structure[] { return Array.from(this.all.values()); }
@@ -121,8 +132,23 @@ export class BuildState {
     if (!Number.isInteger(gx) || !Number.isInteger(gz)) return null;
     if (Math.abs(gx) > 40 || Math.abs(gz) > 40) return null;
 
+    if (kind === 'campfire') {
+      if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
+      if (this.foundationAt(gx, gz)) return null; // на деревянном полу не жгём
+      const { top, slope } = foundationSurvey(gx, gz);
+      if (slope > MAX_SLOPE) return null;
+      const x = gx * CELL, z = gz * CELL;
+      if (Math.hypot(x, z) > WORLD_RADIUS - 2) return null;
+      if (top - 0.15 < 0.6) return null; // не в воде
+      const box: Aabb = { minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 };
+      for (const c of STATIC_COLLIDERS) if (intersects(box, c)) return null;
+      if (intersects(box, { minX: 1.3, maxX: 8.7, minZ: -0.7, maxZ: 6.7 })) return null;
+      return top - 0.13; // на земле
+    }
+
     if (kind === 'foundation') {
       if (this.foundationAt(gx, gz)) return null;
+      if (this.campfires.get(BuildState.fKey(gx, gz))) return null;
       const { top, slope } = foundationSurvey(gx, gz);
       if (slope > MAX_SLOPE) return null;
       const x = gx * CELL, z = gz * CELL;
@@ -159,6 +185,10 @@ export class BuildState {
         minZ: f.gz * CELL - 1, maxZ: f.gz * CELL + 1,
         y: f.y,
       });
+    }
+    for (const f of this.campfires.values()) {
+      const cx = f.gx * CELL, cz = f.gz * CELL;
+      aabbs.push({ minX: cx - 0.5, maxX: cx + 0.5, minZ: cz - 0.5, maxZ: cz + 0.5 });
     }
     const T = 0.13; // полутолщина стены
     for (const w of this.walls.values()) {

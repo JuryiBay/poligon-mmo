@@ -1,7 +1,7 @@
 // Персистентность: SQLite (better-sqlite3, синхронный — идеально для тика).
 // На Railway хранится на volume (/data), локально — файл рядом.
 import Database from 'better-sqlite3';
-import type { Inventory, Structure, StructKind, EdgeType } from '@p7/shared';
+import { invGet, type Inventory, type Structure, type StructKind, type EdgeType } from '@p7/shared';
 
 export class Db {
   private db: Database.Database;
@@ -27,9 +27,12 @@ export class Db {
         y REAL NOT NULL
       );
     `);
+    // миграция: полный инвентарь как JSON (wood/stone-колонки — наследие среза 1)
+    try { this.db.exec('ALTER TABLE players ADD COLUMN inv_json TEXT'); } catch { /* уже есть */ }
     this.upsertPlayer = this.db.prepare(`
-      INSERT INTO players (token, wood, stone, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone, updated_at = excluded.updated_at
+      INSERT INTO players (token, wood, stone, inv_json, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone,
+        inv_json = excluded.inv_json, updated_at = excluded.updated_at
     `);
     this.insertStruct = this.db.prepare(
       'INSERT OR IGNORE INTO structures (id, kind, gx, gz, et, y) VALUES (?, ?, ?, ?, ?, ?)'
@@ -37,14 +40,19 @@ export class Db {
   }
 
   savePlayer(token: string, inv: Inventory): void {
-    this.upsertPlayer.run(token, inv.wood, inv.stone, Date.now());
+    this.upsertPlayer.run(token, invGet(inv, 'wood'), invGet(inv, 'stone'), JSON.stringify(inv), Date.now());
   }
 
   loadPlayers(): Map<string, Inventory> {
-    const rows = this.db.prepare('SELECT token, wood, stone FROM players').all() as
-      Array<{ token: string; wood: number; stone: number }>;
+    const rows = this.db.prepare('SELECT token, wood, stone, inv_json FROM players').all() as
+      Array<{ token: string; wood: number; stone: number; inv_json: string | null }>;
     const out = new Map<string, Inventory>();
-    for (const r of rows) out.set(r.token, { wood: r.wood, stone: r.stone });
+    for (const r of rows) {
+      if (r.inv_json) {
+        try { out.set(r.token, JSON.parse(r.inv_json) as Inventory); continue; } catch { /* падаем на колонки */ }
+      }
+      out.set(r.token, { wood: r.wood, stone: r.stone });
+    }
     return out;
   }
 

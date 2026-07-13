@@ -1,6 +1,9 @@
 // Протокол клиент↔сервер (JSON поверх WebSocket; бинарный формат — позже).
 import type { InputCmd } from './sim.js';
 import type { Structure, StructKind, EdgeType } from './build.js';
+import type { Inventory, Vitals } from './items.js';
+
+export type { Inventory } from './items.js';
 
 export const PROTOCOL_VERSION = 1;
 export const TICK_RATE = 30;         // Гц симуляции сервера
@@ -20,11 +23,6 @@ export interface NetPlayer {
   yaw: number;
   grounded: boolean; // нужно себе для реконсиляции предсказания
   moving: boolean;
-}
-
-export interface Inventory {
-  wood: number;
-  stone: number;
 }
 
 // ── бой ──────────────────────────────────────────
@@ -52,13 +50,18 @@ export type ClientMsg =
   | { t: 'input'; cmds: InputCmd[] }
   | { t: 'hit'; nodeId: number }
   | { t: 'attack' }
+  | { t: 'shoot' }
+  | { t: 'craft'; recipe: string }
+  | { t: 'tool'; tool: string }
+  | { t: 'eat' }
+  | { t: 'drink' }
   | { t: 'loot'; bagId: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number }
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; vitals: Vitals }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
   | { t: 'snap'; time: number; last: number; players: NetPlayer[] }
@@ -67,6 +70,8 @@ export type ServerMsg =
   | { t: 'nodeUp'; id: number }
   | { t: 'built'; s: Structure }
   | { t: 'hp'; hp: number }
+  | { t: 'vitals'; v: Vitals }
+  | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }
   | { t: 'hitmark'; damage: number }
   | { t: 'death'; by: string }
   | { t: 'respawn'; x: number; y: number; z: number; hp: number }

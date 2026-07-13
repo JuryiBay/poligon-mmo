@@ -21,6 +21,47 @@ function box(w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0,
   return m;
 }
 
+const stoneMat = new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true });
+
+/** Костёр игрока; live=true добавляет пламя и свет (у призрака их нет). */
+function makeCampfire(mat: THREE.Material | null, live: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const sm = mat ?? stoneMat;
+  const lm = mat ?? woodDarkMat;
+  for (let i = 0; i < 7; i++) {
+    const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), sm);
+    const a = (i / 7) * Math.PI * 2;
+    st.position.set(Math.cos(a) * 0.65, 0.1, Math.sin(a) * 0.65);
+    g.add(st);
+  }
+  for (let i = 0; i < 3; i++) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.95, 5), lm);
+    log.rotation.z = Math.PI / 2.4;
+    log.rotation.y = (i / 3) * Math.PI * 2;
+    log.position.y = 0.2;
+    g.add(log);
+  }
+  if (live) {
+    const outer = new THREE.Mesh(
+      new THREE.ConeGeometry(0.36, 1.0, 6),
+      new THREE.MeshBasicMaterial({ color: '#ff7a26', transparent: true, opacity: 0.85 }));
+    outer.position.y = 0.65;
+    outer.name = 'flameOuter';
+    g.add(outer);
+    const inner = new THREE.Mesh(
+      new THREE.ConeGeometry(0.19, 0.6, 6),
+      new THREE.MeshBasicMaterial({ color: '#ffd66b' }));
+    inner.position.y = 0.55;
+    inner.name = 'flameInner';
+    g.add(inner);
+    const light = new THREE.PointLight('#ff9a3d', 22, 16, 2);
+    light.position.y = 0.9;
+    light.name = 'fireLight';
+    g.add(light);
+  }
+  return g;
+}
+
 /** Меш детали. y детали — основание; группа ставится в мировую позицию сама. */
 export function buildStructureMesh(
   kind: StructKind, gx: number, gz: number, et: EdgeType | null, y: number,
@@ -30,6 +71,11 @@ export function buildStructureMesh(
   const m1 = mat ?? woodDarkMat;
   const m2 = mat ?? woodMat;
 
+  if (kind === 'campfire') {
+    const fire = makeCampfire(mat, mat === null);
+    fire.position.set(gx * CELL, y, gz * CELL);
+    return fire;
+  }
   if (kind === 'foundation') {
     g.add(box(CELL, 0.3, CELL, m1, 0, -0.15, 0, shadows));
     g.position.set(gx * CELL, y, gz * CELL);
@@ -60,6 +106,7 @@ export function buildStructureMesh(
 
 export class StructureMeshes {
   private meshes = new Map<number, THREE.Group>();
+  private fires: THREE.Group[] = [];
 
   constructor(private scene: THREE.Scene, private shadows: boolean) {}
 
@@ -67,11 +114,30 @@ export class StructureMeshes {
     if (this.meshes.has(s.id)) return;
     const g = buildStructureMesh(s.kind, s.gx, s.gz, s.et, s.y, null, this.shadows);
     this.meshes.set(s.id, g);
+    if (s.kind === 'campfire') this.fires.push(g);
     this.scene.add(g);
   }
 
   remove(id: number): void {
     const g = this.meshes.get(id);
-    if (g) { this.scene.remove(g); this.meshes.delete(id); }
+    if (g) {
+      this.scene.remove(g);
+      this.meshes.delete(id);
+      this.fires = this.fires.filter((f) => f !== g);
+    }
+  }
+
+  /** Огонь костров дышит. */
+  update(t: number): void {
+    for (let i = 0; i < this.fires.length; i++) {
+      const g = this.fires[i];
+      const flick = 1 + Math.sin(t * 11 + i * 2) * 0.13 + Math.sin(t * 23 + i) * 0.07;
+      const outer = g.getObjectByName('flameOuter');
+      const inner = g.getObjectByName('flameInner');
+      const light = g.getObjectByName('fireLight') as THREE.PointLight | undefined;
+      if (outer) outer.scale.set(flick, 1 + Math.sin(t * 9 + i) * 0.17, flick);
+      if (inner) inner.scale.setScalar(1 + Math.sin(t * 14 + i + 2) * 0.2);
+      if (light) light.intensity = 22 * flick;
+    }
   }
 }

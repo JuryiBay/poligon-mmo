@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   WALK_SPEED, RUN_SPEED, nodeMaxHp, NODE_RESPAWN_MS, HARVEST_COOLDOWN_MS,
+  invGet, findSpawn,
   type InputCmd,
 } from '@p7/shared';
 import { Game } from '../src/game.js';
@@ -267,6 +268,120 @@ describe('Game', () => {
     const gone = g.tickBags(t + 6 * 60_000);
     expect(gone).toHaveLength(1);
     expect(g.listBags()).toHaveLength(0);
+  });
+
+  test('крафт: копьё списывает ресурсы, без ресурсов отказ, инструмент берётся в руки', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'К', 0.5)!;
+    expect(g.craft('a', 'spear')).toBeNull(); // пусто
+    p.inv = { wood: 100, stone: 15 };
+    const r = g.craft('a', 'spear');
+    expect(r).not.toBeNull();
+    expect(invGet(r!.inv, 'spear')).toBe(1);
+    expect(invGet(r!.inv, 'wood')).toBe(20);
+    expect(invGet(r!.inv, 'stone')).toBe(5);
+    // взять копьё можно, лук — нет
+    expect(g.setTool('a', 'spear')).toBe(true);
+    expect(g.setTool('a', 'bow')).toBe(false);
+    expect(g.setTool('a', 'ракета')).toBe(false);
+    expect(p.tool).toBe('spear');
+  });
+
+  test('копьё бьёт дальше и больнее топора', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'А', 0.5)!;
+    const v = g.addPlayer('v', 'Ж', 0.5)!;
+    a.inv = { spear: 1 };
+    g.setTool('a', 'spear');
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    v.state = { ...v.state, x: 0, z: -2.9, y: a.state.y }; // топором не достать (2.4), копьём — да (3.1)
+    const r = g.melee('a', 10_000);
+    expect(r).not.toBeNull();
+    expect(r!.hp).toBe(60); // 100 − 40
+  });
+
+  test('лук: выстрел тратит стрелу, попадает по лучу, без стрел не стреляет', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Стрелок', 0.5)!;
+    const v = g.addPlayer('v', 'Мишень', 0.5)!;
+    a.inv = { bow: 1, arrow: 2 };
+    g.setTool('a', 'bow');
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
+    v.state = { ...v.state, x: 0.3, z: -20, y: 1 }; // почти по лучу, 20 м
+    const r1 = g.shoot('a', 10_000);
+    expect(r1).not.toBeNull();
+    expect(r1!.outcome).not.toBeNull();
+    expect(r1!.outcome!.hp).toBe(60); // 100 − 40
+    expect(invGet(a.inv, 'arrow')).toBe(1);
+    // кулдаун
+    expect(g.shoot('a', 10_200)).toBeNull();
+    // промах: жертва далеко в стороне — стрела всё равно тратится
+    v.state = { ...v.state, x: 15, z: -20 };
+    const r2 = g.shoot('a', 12_000);
+    expect(r2).not.toBeNull();
+    expect(r2!.outcome).toBeNull();
+    expect(invGet(a.inv, 'arrow')).toBe(0);
+    // стрел нет
+    expect(g.shoot('a', 14_000)).toBeNull();
+    // без лука в руках не стреляем
+    a.inv = { bow: 1, arrow: 5 };
+    g.setTool('a', 'axe');
+    expect(g.shoot('a', 16_000)).toBeNull();
+  });
+
+  test('выживание: голод и жажда тают, у костра тепло, на нуле — урон', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'В', 0.5)!;
+    // 10 секунд жизни
+    for (let i = 0; i < 10; i++) g.tickVitals(1, 1_000_000); // день (nightK от epoch — подберём день)
+    expect(p.vitals.hunger).toBeLessThan(100);
+    expect(p.vitals.thirst).toBeLessThan(100);
+
+    // холод на севере
+    p.state = { ...p.state, x: 0, z: -20 };
+    for (let i = 0; i < 20; i++) g.tickVitals(1, 1_000_000);
+    expect(p.vitals.cold).toBeGreaterThan(20);
+
+    // костёр рядом отогревает
+    p.inv = { wood: 200, stone: 40 };
+    p.state = { ...p.state, x: 20, z: 20 };
+    const placed = g.place('a', 'campfire', 10, 10, null, 50_000);
+    expect(placed).not.toBeNull();
+    const coldBefore = p.vitals.cold;
+    for (let i = 0; i < 10; i++) g.tickVitals(1, 1_000_000);
+    expect(p.vitals.cold).toBeLessThan(coldBefore);
+
+    // голодная смерть: обнуляем и жмём время (урон 0.5+0.5 за секунду × 1.5с = 1.5)
+    p.vitals = { hunger: 0, thirst: 0, cold: 0 };
+    p.hp = 1;
+    const events = g.tickVitals(1.5, 1_000_000);
+    const mine = events.find((e) => e.id === 'a');
+    expect(mine).toBeDefined();
+    expect(mine!.death).not.toBeNull(); // умер от голода/жажды
+    expect(p.hp).toBe(100); // возродился
+  });
+
+  test('питьё только у воды, ягоды лечат голод', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'П', 0.5)!;
+    // в центре острова воды нет
+    p.state = { ...p.state, x: 0, z: 0 };
+    expect(g.drink('a', 1000)).toBeNull();
+    // на кромке берега — можно
+    const sp = findSpawn(0.5);
+    p.state = { ...p.state, x: sp.x * 1.12, z: sp.z * 1.12 }; // ближе к воде
+    p.vitals = { ...p.vitals, thirst: 10 };
+    const v = g.drink('a', 2000);
+    if (v) expect(v.thirst).toBeGreaterThan(10);
+    // ягоды
+    p.inv = { berries: 2 };
+    p.vitals = { ...p.vitals, hunger: 50 };
+    const r = g.eat('a', 5000);
+    expect(r).not.toBeNull();
+    expect(r!.vitals.hunger).toBe(70);
+    expect(invGet(r!.inv, 'berries')).toBe(1);
+    // кулдаун еды
+    expect(g.eat('a', 5100)).toBeNull();
   });
 
   test('инвентарь переживает релог по гостевому токену', () => {

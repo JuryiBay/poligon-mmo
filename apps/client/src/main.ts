@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
-  BuildState, BUILD_COST, CELL, groundAt,
-  MELEE_RANGE, MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP,
+  BuildState, BUILD_COST, CELL, groundAt, terrainH,
+  MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
+  invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
-  type Structure, type StructKind, type EdgeType, type LootBag,
+  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
@@ -56,6 +57,62 @@ const axe = (() => {
   camera.add(g);
   return g;
 })();
+
+// копьё от первого лица
+const spearMesh = (() => {
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.028, 1.1, 5),
+    new THREE.MeshStandardMaterial({ color: '#6d5233', flatShading: true }));
+  shaft.rotation.x = -1.15;
+  g.add(shaft);
+  const tip = new THREE.Mesh(
+    new THREE.ConeGeometry(0.045, 0.18, 5),
+    new THREE.MeshStandardMaterial({ color: '#8a8f88', flatShading: true, metalness: 0.5 }));
+  tip.position.set(0, 0.25, -0.5);
+  tip.rotation.x = -1.15;
+  g.add(tip);
+  g.position.set(0.32, -0.28, -0.5);
+  g.visible = false;
+  camera.add(g);
+  return g;
+})();
+
+// лук от первого лица
+const bowMesh = (() => {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: '#6d5233', flatShading: true });
+  const seg = (y: number, rz: number) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 5), mat);
+    m.position.y = y;
+    m.rotation.z = rz;
+    return m;
+  };
+  g.add(seg(0, 0), seg(0.3, 0.5), seg(-0.3, -0.5));
+  const stringGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0.14, 0.42, 0), new THREE.Vector3(0.14, -0.42, 0),
+  ]);
+  g.add(new THREE.Line(stringGeo, new THREE.LineBasicMaterial({ color: '#d9d2c0' })));
+  g.position.set(0.3, -0.18, -0.55);
+  g.rotation.set(0, -0.35, 0);
+  g.visible = false;
+  camera.add(g);
+  return g;
+})();
+
+// трассеры стрел
+const tracers: Array<{ line: THREE.Line; t: number }> = [];
+function addTracer(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): void {
+  const geo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(fx, fy, fz), new THREE.Vector3(tx, ty, tz),
+  ]);
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+    color: '#e8dfa0', transparent: true, opacity: 0.9,
+  }));
+  world.scene.add(line);
+  tracers.push({ line, t: 0 });
+}
+
 let swingT = 1; // 1 = удар завершён
 
 let selfId = '';
@@ -66,10 +123,13 @@ let pending: InputCmd[] = [];
 let outbox: InputCmd[] = [];
 let lastSend = 0;
 let lastSwing = 0;
+let lastShotClientAt = 0;
 let kick = 0;          // отдача удара в камере
 let bobPhase = 0;      // фаза шага
 let inv: Inventory = { wood: 0, stone: 0 };
 let hp = PLAYER_MAX_HP;
+let vitals: Vitals = { hunger: 100, thirst: 100, cold: 0 };
+let activeTool: ToolId = 'axe';
 const depleted = new Set<number>();
 
 // мешки с лутом
@@ -115,11 +175,12 @@ function nearestBag(): number | null {
 /** Чужой игрок в радиусе и конусе удара (клиентская наводка; сервер перепроверит). */
 function enemyInReach(): boolean {
   if (!selfState) return false;
+  const reach = TOOLS[activeTool].range;
   const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
   for (const r of remotes.positions()) {
     const dx = r.x - selfState.x, dz = r.z - selfState.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > MELEE_RANGE || dist < 0.01) continue;
+    if (dist > reach || dist < 0.01) continue;
     if ((dx / dist) * fx + (dz / dist) * fz >= MELEE_ARC_DOT) return true;
   }
   return false;
@@ -143,8 +204,45 @@ function toast(msg: string): void {
 }
 
 function updateResHud(): void {
-  (document.getElementById('res-wood') as HTMLElement).textContent = String(inv.wood);
-  (document.getElementById('res-stone') as HTMLElement).textContent = String(inv.stone);
+  (document.getElementById('res-wood') as HTMLElement).textContent = String(invGet(inv, 'wood'));
+  (document.getElementById('res-stone') as HTMLElement).textContent = String(invGet(inv, 'stone'));
+  (document.getElementById('arrow-n') as HTMLElement).textContent = String(invGet(inv, 'arrow'));
+  (document.getElementById('berry-n') as HTMLElement).textContent = String(invGet(inv, 'berries'));
+  document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
+    const tool = (el as HTMLElement).dataset.tool as ToolId;
+    el.classList.toggle('none', tool !== 'axe' && invGet(inv, tool) <= 0);
+  });
+  (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', invGet(inv, 'berries') <= 0);
+  document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
+    const r = (el as HTMLElement).dataset.recipe ?? '';
+    const recipe = RECIPES[r];
+    el.classList.toggle('can', !!recipe && hasCost(inv, recipe.cost));
+  });
+  // если активное оружие потеряно (смерть) — в руки топор
+  if (activeTool !== 'axe' && invGet(inv, activeTool) <= 0) selectTool('axe');
+}
+
+function updateVitalsHud(): void {
+  (document.getElementById('v-hunger') as HTMLElement).style.width = `${vitals.hunger}%`;
+  (document.getElementById('v-thirst') as HTMLElement).style.width = `${vitals.thirst}%`;
+  (document.getElementById('v-cold') as HTMLElement).style.width = `${vitals.cold}%`;
+}
+
+function selectTool(tool: ToolId): void {
+  if (tool !== 'axe' && invGet(inv, tool) <= 0) return;
+  activeTool = tool;
+  net.sendTool(tool);
+  document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
+    el.classList.toggle('sel', (el as HTMLElement).dataset.tool === tool);
+  });
+  axe.visible = joined && tool === 'axe';
+  spearMesh.visible = joined && tool === 'spear';
+  bowMesh.visible = joined && tool === 'bow';
+}
+
+/** У воды ли игрок (можно пить). */
+function nearWater(): boolean {
+  return !!selfState && terrainH(selfState.x, selfState.z) <= WATER_LEVEL + 0.35;
 }
 
 function floatText(text: string): void {
@@ -174,7 +272,7 @@ function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: E
     gz = Math.round(az / CELL);
   }
   const yPlace = buildState.canPlace(selectedPiece, gx, gz, et);
-  const ok = yPlace !== null && inv.wood >= BUILD_COST[selectedPiece];
+  const ok = yPlace !== null && hasCost(inv, BUILD_COST[selectedPiece]);
   const y = yPlace ?? groundAt(ax, az) + 0.15;
   return { kind: selectedPiece, gx, gz, et, ok, y };
 }
@@ -232,7 +330,9 @@ function addChatLine(from: string, text: string, system = false): void {
 }
 
 const net = new Net({
-  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp) {
+  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp, myVitals) {
+    vitals = myVitals;
+    updateVitalsHud();
     for (const s of structures) {
       buildState.add(s);
       structMeshes.add(s);
@@ -315,6 +415,13 @@ const net = new Net({
   },
   onBag(bag) { addBag(bag); },
   onBagGone(id) { removeBag(id); },
+  onVitals(v) {
+    vitals = v;
+    updateVitalsHud();
+  },
+  onShot(fx, fy, fz, tx, ty, tz) {
+    addTracer(fx, fy, fz, tx, ty, tz);
+  },
   onInv(newInv, gained) {
     inv = newInv;
     updateResHud();
@@ -369,16 +476,54 @@ document.getElementById('btn-build')!.addEventListener('click', () => setBuildMo
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (e.code === 'KeyB' && joined) setBuildMode(!buildMode);
+  if (e.code === 'KeyC' && joined) {
+    document.getElementById('craft-panel')!.classList.toggle('open');
+  }
   if (e.code === 'KeyE' && joined) {
     const bagId = nearestBag();
     if (bagId !== null) { net.sendLoot(bagId); sfx.loot(); }
+    else if (nearWater()) { net.sendDrink(); sfx.loot(); }
+  }
+  if (e.code === 'KeyF' && joined && invGet(inv, 'berries') > 0) {
+    net.sendEat();
+    sfx.loot();
   }
   if (buildMode) {
     const map: Record<string, StructKind> = {
-      Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling',
+      Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling', Digit5: 'campfire',
     };
     if (map[e.code]) selectPiece(map[e.code]);
+  } else if (joined) {
+    const toolMap: Record<string, ToolId> = { Digit1: 'axe', Digit2: 'spear', Digit3: 'bow' };
+    if (toolMap[e.code]) selectTool(toolMap[e.code]);
   }
+});
+
+// хотбар и крафт
+document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
+  el.addEventListener('click', () => selectTool((el as HTMLElement).dataset.tool as ToolId));
+});
+document.getElementById('btn-eat')!.addEventListener('click', () => {
+  if (invGet(inv, 'berries') > 0) { net.sendEat(); sfx.loot(); }
+});
+document.getElementById('btn-drink')!.addEventListener('click', () => {
+  net.sendDrink();
+  sfx.loot();
+});
+document.getElementById('btn-craft')!.addEventListener('click', () => {
+  document.getElementById('craft-panel')!.classList.toggle('open');
+});
+document.getElementById('craft-close')!.addEventListener('click', () => {
+  document.getElementById('craft-panel')!.classList.remove('open');
+});
+document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
+  el.addEventListener('click', () => {
+    const r = (el as HTMLElement).dataset.recipe;
+    if (r && el.classList.contains('can')) {
+      net.sendCraft(r);
+      sfx.hitWood();
+    }
+  });
 });
 document.querySelectorAll('#build-bar .piece').forEach((el) => {
   el.addEventListener('click', () => selectPiece((el as HTMLElement).dataset.kind as StructKind));
@@ -469,6 +614,17 @@ function frame(): void {
         } else {
           sfx.swing();
         }
+      } else if (activeTool === 'bow') {
+        // выстрел: сервер трассирует по yaw/pitch и тратит стрелу
+        if (invGet(inv, 'arrow') > 0 && now - lastShotClientAt >= BOW_COOLDOWN_MS) {
+          lastShotClientAt = now;
+          kick = -0.03;
+          swingT = 0;
+          net.sendShoot();
+          sfx.swing();
+        } else {
+          sfx.swing(); // сухой щелчок — стрел нет
+        }
       } else {
         kick = -0.055;
         swingT = 0;
@@ -522,14 +678,34 @@ function frame(): void {
     camera.rotation.y = controller.yaw;
     camera.rotation.x = controller.pitch + kick;
 
-    // анимация топора: замах-удар 0.28 c + лёгкое покачивание при ходьбе
-    axe.visible = true;
+    // анимация оружия: замах-удар 0.28 c + покачивание при ходьбе
+    if (activeTool === 'axe') axe.visible = true;
     swingT = Math.min(swingT + dt / 0.28, 1);
     const sw = Math.sin(swingT * Math.PI);
     axe.rotation.x = -0.25 - sw * 1.15;
     axe.position.y = -0.3 - sw * 0.1 + bob * 0.4;
     axe.position.x = 0.34 + (movingNow ? Math.sin(bobPhase * 0.5) * 0.012 : 0);
+    spearMesh.position.y = -0.28 + bob * 0.4;
+    spearMesh.position.z = -0.5 - sw * 0.35; // копьё колет вперёд
+    bowMesh.position.y = -0.18 + bob * 0.3;
+    bowMesh.rotation.z = sw * 0.12;
+
+    // подсказка «пить» (кнопка на таче)
+    (document.getElementById('btn-drink') as HTMLElement).style.display =
+      nearWater() ? 'block' : 'none';
   }
+
+  // трассеры гаснут
+  for (let i = tracers.length - 1; i >= 0; i--) {
+    const tr = tracers[i];
+    tr.t += dt;
+    (tr.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, 0.9 - tr.t * 2.2);
+    if (tr.t > 0.45) {
+      world.scene.remove(tr.line);
+      tracers.splice(i, 1);
+    }
+  }
+  structMeshes.update(t);
 
   remotes.update(serverNow - INTERP_DELAY_MS, dt);
   world.update(t, dt, serverNow);
@@ -581,6 +757,11 @@ declare global {
       ghost(): { kind: string; gx: number; gz: number; et: string | null; ok: boolean } | null;
       hp(): number;
       bags(): Array<{ id: number; x: number; z: number }>;
+      vitals(): { hunger: number; thirst: number; cold: number };
+      tool(t?: string): string;
+      craft(r: string): void;
+      eat(): void;
+      drink(): void;
     };
   }
 }
@@ -612,4 +793,12 @@ window.__dbg = {
   ghost: () => ghostTarget,
   hp: () => hp,
   bags: () => Array.from(bagData.values()),
+  vitals: () => vitals,
+  tool: (t?: string) => {
+    if (t) selectTool(t as ToolId);
+    return activeTool;
+  },
+  craft: (r: string) => net.sendCraft(r),
+  eat: () => net.sendEat(),
+  drink: () => net.sendDrink(),
 };

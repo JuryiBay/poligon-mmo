@@ -1,27 +1,10 @@
 // Визуальный мир: рельеф/лес из общего детерминированного кода + ориентиры.
 // День/ночь считаются от СЕРВЕРНОГО времени — у всех игроков одно небо.
 import * as THREE from 'three';
-import { terrainH, generatePlacements, type Placement, type PlacementKind } from '@p7/shared';
+import { terrainH, generatePlacements, nightK, type Placement, type PlacementKind } from '@p7/shared';
 
-export const DAY_CYCLE_MS = 10 * 60 * 1000; // полный цикл суток — 10 минут
-
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-
-/**
- * 0 = день, 1 = ночь. День занимает ~70% цикла (как в Rust — ночь короткая
- * и страшная): 0..0.62 день, 0.62..0.70 закат, 0.70..0.92 ночь, 0.92..1 рассвет.
- */
-export function nightK(serverNow: number): number {
-  const f = (serverNow % DAY_CYCLE_MS) / DAY_CYCLE_MS;
-  const smooth = (a: number, b: number, x: number) => {
-    const k = clamp01((x - a) / (b - a));
-    return k * k * (3 - 2 * k);
-  };
-  if (f < 0.62) return 0;
-  if (f < 0.7) return smooth(0.62, 0.7, f);
-  if (f < 0.92) return 1;
-  return 1 - smooth(0.92, 1, f);
-}
+// день/ночь считаются в @p7/shared — сервер и клиент видят одно небо
+export { nightK } from '@p7/shared';
 
 interface NodeVisual {
   obj: THREE.Object3D;
@@ -151,8 +134,32 @@ export class World {
     const capSnow = new THREE.MeshStandardMaterial({ color: '#dbe4e0', flatShading: true });
     const rockMat = new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true });
 
+    const bushMat = new THREE.MeshStandardMaterial({ color: '#3f6a3a', flatShading: true });
+    const berryMat = new THREE.MeshStandardMaterial({ color: '#c9503e', flatShading: true });
+
     this.placements.forEach((pl, id) => {
       let obj: THREE.Object3D;
+      if (pl.kind === 'bush') {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.65, 0), bushMat);
+        body.scale.y = 0.62;
+        body.position.y = 0.32;
+        body.castShadow = shadows;
+        g.add(body);
+        for (let i = 0; i < 5; i++) {
+          const berry = new THREE.Mesh(new THREE.SphereGeometry(0.055, 5, 5), berryMat);
+          const a = (i / 5) * Math.PI * 2 + pl.rot;
+          berry.position.set(Math.cos(a) * 0.45, 0.4 + (i % 2) * 0.16, Math.sin(a) * 0.45);
+          g.add(berry);
+        }
+        g.scale.setScalar(pl.scale);
+        g.rotation.y = pl.rot;
+        g.position.set(pl.x, pl.y - 0.03, pl.z);
+        obj = g;
+        this.scene.add(obj);
+        this.nodeVisuals.set(id, { obj, kind: pl.kind, baseScale: obj.scale.clone(), baseRotZ: obj.rotation.z });
+        return;
+      }
       if (pl.kind === 'rock') {
         const rk = new THREE.Mesh(new THREE.IcosahedronGeometry(0.4 + pl.scale, 0), rockMat);
         rk.scale.y = 0.6 + (pl.scale % 0.5);
@@ -226,7 +233,7 @@ export class World {
         if (k >= 1) { v.obj.scale.copy(v.baseScale); done.push(a); }
       } else if (a.type === 'fall') {
         const k = Math.min(a.t / 0.9, 1);
-        if (v.kind === 'rock') {
+        if (v.kind === 'rock' || v.kind === 'bush') {
           v.obj.scale.copy(v.baseScale).multiplyScalar(Math.max(0.02, 1 - k));
         } else {
           v.obj.rotation.z = v.baseRotZ + k * k * 1.5; // валится с ускорением

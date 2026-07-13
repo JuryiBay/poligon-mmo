@@ -125,11 +125,39 @@
   <div class="crosshair"></div>
   <div class="info" id="info">ПОЛИГОН‑7 · подключение…</div>
   <div id="res"><span>🪵 <b id="res-wood">0</b></span><span>🪨 <b id="res-stone">0</b></span></div>
-  <div id="hp-wrap" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 58px);transform:translateX(-50%);width:220px;">
+  <div id="hp-wrap" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 58px);transform:translateX(-50%);width:220px;display:flex;flex-direction:column;gap:3px;">
     <div style="height:9px;background:rgba(11,15,13,.7);border:1px solid #35443a;">
       <div id="hp-bar" style="height:100%;width:100%;background:#c9503e;transition:width 200ms;"></div>
     </div>
+    <div style="display:flex;gap:3px;">
+      <div style="flex:1;height:6px;background:rgba(11,15,13,.7);border:1px solid #35443a;" title="голод">
+        <div id="v-hunger" style="height:100%;width:100%;background:#c98f3e;transition:width 400ms;"></div>
+      </div>
+      <div style="flex:1;height:6px;background:rgba(11,15,13,.7);border:1px solid #35443a;" title="жажда">
+        <div id="v-thirst" style="height:100%;width:100%;background:#4e9ec9;transition:width 400ms;"></div>
+      </div>
+      <div style="flex:1;height:6px;background:rgba(11,15,13,.7);border:1px solid #35443a;" title="холод">
+        <div id="v-cold" style="height:100%;width:0%;background:#7fb4c9;transition:width 400ms;"></div>
+      </div>
+    </div>
   </div>
+  <div id="hotbar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 6px);transform:translateX(-50%);display:flex;gap:5px;">
+    <button class="hslot sel" data-tool="axe" style="pointer-events:auto;">1 🪓</button>
+    <button class="hslot" data-tool="spear" style="pointer-events:auto;">2 🔱</button>
+    <button class="hslot" data-tool="bow" style="pointer-events:auto;">3 🏹<i id="arrow-n">0</i></button>
+    <button id="btn-eat" style="pointer-events:auto;" class="hslot">🫐<i id="berry-n">0</i></button>
+    <button id="btn-drink" style="pointer-events:auto;display:none;" class="hslot">💧 ПИТЬ</button>
+  </div>
+  <style>
+    .hslot {
+      position: relative; min-width: 46px; height: 42px; font: inherit; font-size: 15px;
+      background: rgba(11,15,13,.65); border: 1px solid #35443a; color: var(--paper); cursor: pointer;
+      padding: 0 8px;
+    }
+    .hslot.sel { border-color: var(--rust); box-shadow: 0 0 0 1px var(--rust); }
+    .hslot.none { opacity: .38; }
+    .hslot i { position: absolute; bottom: 1px; right: 3px; font-style: normal; font-size: 10px; color: var(--fog); }
+  </style>
   <div id="dmg-flash" style="position:absolute;inset:0;background:radial-gradient(ellipse at center, transparent 40%, rgba(201,60,40,.45));opacity:0;transition:opacity 500ms;"></div>
   <div id="death" style="position:fixed;inset:0;z-index:25;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:rgba(30,5,5,.82);text-align:center;">
     <div style="font-size:clamp(30px,7vw,54px);letter-spacing:.08em;color:#c9503e;font-weight:700;">ТЫ ПОГИБ</div>
@@ -149,7 +177,26 @@
     <button class="piece" data-kind="wall">🧱 Стена<br><span>50 🪵</span></button>
     <button class="piece" data-kind="doorway">🚪 Проём<br><span>50 🪵</span></button>
     <button class="piece" data-kind="ceiling">⬜ Потолок<br><span>50 🪵</span></button>
+    <button class="piece" data-kind="campfire">🔥 Костёр<br><span>100 🪵 20 🪨</span></button>
   </div>
+  <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨 КРАФТ [C]</button>
+  <div id="craft-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);">
+    <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🔨 КРАФТ</div>
+    <button class="craft-item" data-recipe="spear" style="pointer-events:auto;">🔱 Копьё — <span>80 🪵 10 🪨</span> · урон 40</button>
+    <button class="craft-item" data-recipe="bow" style="pointer-events:auto;">🏹 Лук — <span>200 🪵</span> · стреляет</button>
+    <button class="craft-item" data-recipe="arrow" style="pointer-events:auto;">➶ Стрелы ×5 — <span>25 🪵 10 🪨</span></button>
+    <button id="craft-close" style="pointer-events:auto;background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:8px;cursor:pointer;">ЗАКРЫТЬ</button>
+  </div>
+  <style>
+    #craft-panel.open { display: flex; }
+    .craft-item {
+      font: inherit; font-size: 13px; text-align: left; padding: 9px 10px; cursor: pointer;
+      background: rgba(11,15,13,.5); border: 1px solid #35443a; color: var(--paper);
+    }
+    .craft-item span { color: var(--fog); }
+    .craft-item:not(.can) { opacity: .4; }
+    .craft-item.can:hover { border-color: var(--rust); }
+  </style>
   <style>
     #build-bar .piece {
       pointer-events: auto; font: inherit; font-size: 11px; line-height: 1.4;

@@ -26,7 +26,7 @@ export function makeRng(seed: number): () => number {
   };
 }
 
-export type PlacementKind = 'pine' | 'pineSnow' | 'rock';
+export type PlacementKind = 'pine' | 'pineSnow' | 'rock' | 'bush';
 
 export interface Placement {
   kind: PlacementKind;
@@ -68,7 +68,41 @@ export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
     if (y < 0.7) continue;
     out.push({ kind: 'rock', x, z, y, scale: s, rot });
   }
+  // ягодные кусты — еда для выживания; гуще на юге (тёплая сторона)
+  for (let i = 0; i < 34; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = 6 + rng() * 30;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const s = 0.6 + rng() * 0.5;
+    const rot = rng() * Math.PI * 2;
+    const y = terrainH(x, z);
+    if (y < 0.8 || z < -10) continue; // в снегах ягоды не растут
+    if (Math.abs(x - 5) < 6 && Math.abs(z - 3) < 6) continue;
+    out.push({ kind: 'bush', x, z, y, scale: s, rot });
+  }
   return out;
+}
+
+// ── время суток (общее для сервера и клиента) ────────────────
+export const DAY_CYCLE_MS = 10 * 60 * 1000;
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/**
+ * 0 = день, 1 = ночь. День ~70% цикла: 0..0.62 день, 0.62..0.7 закат,
+ * 0.7..0.92 ночь, 0.92..1 рассвет. Привязано к мировому времени.
+ */
+export function nightK(serverNow: number): number {
+  const f = (serverNow % DAY_CYCLE_MS) / DAY_CYCLE_MS;
+  const smooth = (a: number, b: number, x: number) => {
+    const k = clamp01((x - a) / (b - a));
+    return k * k * (3 - 2 * k);
+  };
+  if (f < 0.62) return 0;
+  if (f < 0.7) return smooth(0.62, 0.7, f);
+  if (f < 0.92) return 1;
+  return 1 - smooth(0.92, 1, f);
 }
 
 // ── статические коллайдеры (стены базы, вышка, костёр) ──────
@@ -125,13 +159,17 @@ export const HARVEST_RANGE = 3.6;        // м до ноды
 export const HARVEST_COOLDOWN_MS = 400;  // между ударами
 export const NODE_RESPAWN_MS = 60_000;   // возрождение ноды
 
-export type ResourceKind = 'wood' | 'stone';
+export type ResourceKind = 'wood' | 'stone' | 'berries';
 
 export function nodeMaxHp(kind: PlacementKind): number {
-  return kind === 'rock' ? 6 : 5;
+  if (kind === 'rock') return 6;
+  if (kind === 'bush') return 3;
+  return 5;
 }
 export function nodeYield(kind: PlacementKind): { res: ResourceKind; amount: number } {
-  return kind === 'rock' ? { res: 'stone', amount: 8 } : { res: 'wood', amount: 10 };
+  if (kind === 'rock') return { res: 'stone', amount: 8 };
+  if (kind === 'bush') return { res: 'berries', amount: 5 };
+  return { res: 'wood', amount: 10 };
 }
 
 /** Точка спавна: южный берег (низкий, безопасный). */

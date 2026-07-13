@@ -1,13 +1,18 @@
 // Игровая комната: авторитарная симуляция всех игроков.
 import {
   simStep, isValidCmd, findSpawn, generatePlacements, nodeMaxHp, nodeYield,
-  structureCenter, BuildState,
+  structureCenter, BuildState, nightK,
+  invGet, invAdd, hasCost, applyCost, RECIPES, TOOLS, isToolId,
   MAX_CMD_DT, HARVEST_RANGE, HARVEST_COOLDOWN_MS, NODE_RESPAWN_MS,
   BUILD_COST, BUILD_RANGE, BUILD_COOLDOWN_MS,
-  PLAYER_MAX_HP, MELEE_DAMAGE, MELEE_RANGE, MELEE_ARC_DOT, MELEE_COOLDOWN_MS,
+  PLAYER_MAX_HP, MELEE_ARC_DOT, MELEE_COOLDOWN_MS,
   LOOT_RANGE, BAG_TTL_MS,
+  ARROW_DAMAGE, BOW_MAX_DIST, BOW_HIT_RADIUS, BOW_COOLDOWN_MS,
+  HUNGER_PER_SEC, THIRST_PER_SEC, COLD_GAIN_NIGHT, COLD_GAIN_NORTH, COLD_DECAY,
+  FIRE_WARM_RADIUS, COLD_DAMAGE_AT, STARVE_DPS, COLD_DPS,
+  EAT_BERRIES_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
-  type Structure, type StructKind, type EdgeType, type LootBag,
+  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
 
 const MAX_PLAYERS = 40;
@@ -26,10 +31,24 @@ export interface GamePlayer {
   moving: boolean;
   inv: Inventory;
   hp: number;
+  vitals: Vitals;
+  vitalsDirty: boolean;
+  tool: ToolId;
   token?: string;
   lastHitAt: number;
   lastBuildAt: number;
   lastMeleeAt: number;
+  lastShotAt: number;
+  lastConsumeAt: number;
+}
+
+export interface DamageOutcome {
+  victimId: string;
+  victimName: string;
+  hp: number;
+  died: boolean;
+  bag: LootBag | null;
+  respawn: PlayerState | null;
 }
 
 interface NodeState {
@@ -94,10 +113,15 @@ export class Game {
       moving: false,
       inv: this.loadByToken(token) ?? { wood: 0, stone: 0 },
       hp: PLAYER_MAX_HP,
+      vitals: { hunger: 100, thirst: 100, cold: 0 },
+      vitalsDirty: false,
+      tool: 'axe',
       token,
       lastHitAt: 0,
       lastBuildAt: 0,
       lastMeleeAt: 0,
+      lastShotAt: 0,
+      lastConsumeAt: 0,
     };
     this.players.set(id, player);
     return player;
@@ -157,7 +181,7 @@ export class Game {
     p.lastHitAt = now;
     node.hp -= 1;
     const y = nodeYield(pl.kind);
-    p.inv = { ...p.inv, [y.res]: p.inv[y.res] + y.amount };
+    p.inv = invAdd(p.inv, y.res, y.amount);
     const depleted = node.hp <= 0;
     if (depleted) node.respawnAt = now + NODE_RESPAWN_MS;
     return { gained: { res: y.res, amount: y.amount }, inv: p.inv, depleted };
@@ -168,14 +192,14 @@ export class Game {
     { s: Structure; inv: Inventory } | null {
     const p = this.players.get(playerId);
     if (!p) return null;
-    if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling') return null;
+    if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling' && kind !== 'campfire') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
     if (now - p.lastBuildAt < BUILD_COOLDOWN_MS) return null;
 
     const cost = BUILD_COST[kind as StructKind];
-    if (p.inv.wood < cost) return null;
+    if (!hasCost(p.inv, cost)) return null;
 
     const center = structureCenter(kind as StructKind, gx, gz, edge as EdgeType | null);
     if (Math.hypot(center.x - p.state.x, center.z - p.state.z) > BUILD_RANGE + 2) return null;
@@ -184,46 +208,20 @@ export class Game {
     if (y === null) return null;
 
     p.lastBuildAt = now;
-    p.inv = { ...p.inv, wood: p.inv.wood - cost };
+    p.inv = applyCost(p.inv, cost);
     const s: Structure = { id: ++this.structSeq, kind: kind as StructKind, gx, gz, et: edge as EdgeType | null, y };
     this.build.add(s);
     return { s, inv: p.inv };
   }
 
-  /**
-   * Удар по игроку: сервер сам ищет жертву в радиусе и конусе по yaw атакующего.
-   * Клиент не может выбрать цель — только махнуть.
-   */
-  melee(attackerId: string, now: number):
-    | { victimId: string; victimName: string; hp: number; died: boolean; bag: LootBag | null; respawn: PlayerState | null }
-    | null {
-    const a = this.players.get(attackerId);
-    if (!a) return null;
-    if (now - a.lastMeleeAt < MELEE_COOLDOWN_MS) return null;
-    a.lastMeleeAt = now;
-
-    const fx = -Math.sin(a.state.yaw), fz = -Math.cos(a.state.yaw);
-    let victim: GamePlayer | null = null;
-    let bestDist = MELEE_RANGE;
-    for (const p of this.players.values()) {
-      if (p.id === attackerId) continue;
-      const dx = p.state.x - a.state.x, dz = p.state.z - a.state.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > MELEE_RANGE || Math.abs(p.state.y - a.state.y) > 2.2) continue;
-      const dot = dist < 0.01 ? 1 : (dx / dist) * fx + (dz / dist) * fz;
-      if (dot < MELEE_ARC_DOT) continue;
-      if (dist < bestDist + 0.001) { bestDist = dist; victim = p; }
-    }
-    if (!victim) return null;
-
-    victim.hp = Math.max(0, victim.hp - MELEE_DAMAGE);
+  /** Нанести урон; при смерти — мешок с лутом и респавн. */
+  applyDamage(victim: GamePlayer, damage: number, now: number): DamageOutcome {
+    victim.hp = Math.max(0, victim.hp - damage);
     if (victim.hp > 0) {
       return { victimId: victim.id, victimName: victim.name, hp: victim.hp, died: false, bag: null, respawn: null };
     }
-
-    // смерть: мешок с лутом, пустой инвентарь, респавн на берегу
     let bag: LootBag | null = null;
-    if (victim.inv.wood > 0 || victim.inv.stone > 0) {
+    if (Object.values(victim.inv).some((n) => (n ?? 0) > 0)) {
       bag = {
         id: ++this.bagSeq,
         x: victim.state.x, y: victim.state.y, z: victim.state.z,
@@ -232,12 +230,182 @@ export class Game {
       this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
     }
     victim.inv = { wood: 0, stone: 0 };
+    victim.tool = 'axe';
+    victim.vitals = { hunger: 100, thirst: 100, cold: 0 };
+    victim.vitalsDirty = true;
     const sp = findSpawn(Math.random());
     victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.PI, pitch: 0, grounded: true };
     victim.hp = PLAYER_MAX_HP;
     victim.queue = [];
     victim.dtBudget = 0;
     return { victimId: victim.id, victimName: victim.name, hp: 0, died: true, bag, respawn: victim.state };
+  }
+
+  /**
+   * Удар по игроку: сервер сам ищет жертву в радиусе и конусе по yaw атакующего.
+   * Урон и дальность зависят от инструмента в руках.
+   */
+  melee(attackerId: string, now: number): DamageOutcome | null {
+    const a = this.players.get(attackerId);
+    if (!a) return null;
+    if (now - a.lastMeleeAt < MELEE_COOLDOWN_MS) return null;
+    a.lastMeleeAt = now;
+
+    const stats = TOOLS[a.tool];
+    const fx = -Math.sin(a.state.yaw), fz = -Math.cos(a.state.yaw);
+    let victim: GamePlayer | null = null;
+    let bestDist = stats.range;
+    for (const p of this.players.values()) {
+      if (p.id === attackerId) continue;
+      const dx = p.state.x - a.state.x, dz = p.state.z - a.state.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > stats.range || Math.abs(p.state.y - a.state.y) > 2.2) continue;
+      const dot = dist < 0.01 ? 1 : (dx / dist) * fx + (dz / dist) * fz;
+      if (dot < MELEE_ARC_DOT) continue;
+      if (dist < bestDist + 0.001) { bestDist = dist; victim = p; }
+    }
+    if (!victim) return null;
+    return this.applyDamage(victim, stats.damage, now);
+  }
+
+  /**
+   * Выстрел из лука: hitscan по yaw/pitch стрелка. Стрела тратится всегда.
+   * Возвращает null если стрелять нечем; outcome null = промах.
+   */
+  shoot(shooterId: string, now: number):
+    | { outcome: DamageOutcome | null; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } }
+    | null {
+    const a = this.players.get(shooterId);
+    if (!a) return null;
+    if (a.tool !== 'bow') return null;
+    if (invGet(a.inv, 'arrow') <= 0) return null;
+    if (now - a.lastShotAt < BOW_COOLDOWN_MS) return null;
+    a.lastShotAt = now;
+    a.inv = invAdd(a.inv, 'arrow', -1);
+
+    const { yaw, pitch } = a.state;
+    const dir = {
+      x: -Math.sin(yaw) * Math.cos(pitch),
+      y: Math.sin(pitch),
+      z: -Math.cos(yaw) * Math.cos(pitch),
+    };
+    const from = { x: a.state.x, y: a.state.y + 1.5, z: a.state.z };
+
+    let victim: GamePlayer | null = null;
+    let bestT = BOW_MAX_DIST;
+    for (const p of this.players.values()) {
+      if (p.id === shooterId) continue;
+      const cx = p.state.x - from.x;
+      const cy = p.state.y + 1.0 - from.y;
+      const cz = p.state.z - from.z;
+      const t = cx * dir.x + cy * dir.y + cz * dir.z; // проекция на луч
+      if (t < 0.5 || t > BOW_MAX_DIST) continue;
+      const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
+      const miss = Math.sqrt(px * px + py * py + pz * pz);
+      if (miss > BOW_HIT_RADIUS) continue;
+      if (t < bestT) { bestT = t; victim = p; }
+    }
+
+    const to = victim
+      ? { x: victim.state.x, y: victim.state.y + 1.0, z: victim.state.z }
+      : { x: from.x + dir.x * BOW_MAX_DIST, y: from.y + dir.y * BOW_MAX_DIST, z: from.z + dir.z * BOW_MAX_DIST };
+    return {
+      outcome: victim ? this.applyDamage(victim, ARROW_DAMAGE, now) : null,
+      from, to,
+    };
+  }
+
+  /** Крафт по рецепту. */
+  craft(playerId: string, recipeId: unknown): { inv: Inventory; label: string } | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof recipeId !== 'string') return null;
+    const r = RECIPES[recipeId];
+    if (!r) return null;
+    if (!hasCost(p.inv, r.cost)) return null;
+    p.inv = invAdd(applyCost(p.inv, r.cost), r.out, r.n);
+    return { inv: p.inv, label: r.label };
+  }
+
+  /** Смена инструмента в руках (нужно владеть предметом). */
+  setTool(playerId: string, tool: unknown): boolean {
+    const p = this.players.get(playerId);
+    if (!p || !isToolId(tool)) return false;
+    if (tool !== 'axe' && invGet(p.inv, tool) <= 0) return false;
+    p.tool = tool;
+    return true;
+  }
+
+  /** Съесть ягоды. */
+  eat(playerId: string, now: number): { inv: Inventory; vitals: Vitals } | null {
+    const p = this.players.get(playerId);
+    if (!p || invGet(p.inv, 'berries') <= 0) return null;
+    if (now - p.lastConsumeAt < 700) return null;
+    p.lastConsumeAt = now;
+    p.inv = invAdd(p.inv, 'berries', -1);
+    p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + EAT_BERRIES_GAIN) };
+    return { inv: p.inv, vitals: p.vitals };
+  }
+
+  /** Попить: нужно стоять у воды. */
+  drink(playerId: string, now: number): Vitals | null {
+    const p = this.players.get(playerId);
+    if (!p) return null;
+    if (now - p.lastConsumeAt < 700) return null;
+    if (terrainH(p.state.x, p.state.z) > WATER_LEVEL + 0.35) return null;
+    p.lastConsumeAt = now;
+    p.vitals = { ...p.vitals, thirst: Math.min(100, p.vitals.thirst + DRINK_GAIN) };
+    return p.vitals;
+  }
+
+  /**
+   * Виталы: раз в секунду. Голод/жажда тают; холод растёт ночью и на севере,
+   * костёр и день отогревают. На нулях — урон, возможна смерть от среды.
+   */
+  private vitalsAccum = 0;
+  tickVitals(realDt: number, now: number):
+    Array<{ id: string; vitals: Vitals; damage: number; death: DamageOutcome | null; cause: string }> {
+    this.vitalsAccum += realDt;
+    if (this.vitalsAccum < 1) return [];
+    const step = Math.min(this.vitalsAccum, 3);
+    this.vitalsAccum = 0;
+
+    const night = nightK(now) > 0.5;
+    const fires = this.build.firePositions();
+    const out: Array<{ id: string; vitals: Vitals; damage: number; death: DamageOutcome | null; cause: string }> = [];
+
+    for (const p of this.players.values()) {
+      const v = p.vitals;
+      const hunger = Math.max(0, v.hunger - HUNGER_PER_SEC * step);
+      const thirst = Math.max(0, v.thirst - THIRST_PER_SEC * step);
+
+      const nearFire = fires.some((f) =>
+        Math.hypot(f.x - p.state.x, f.z - p.state.z) <= FIRE_WARM_RADIUS);
+      let coldGain = 0;
+      if (p.state.z < NORTH_Z) coldGain += COLD_GAIN_NORTH;
+      if (night) coldGain += COLD_GAIN_NIGHT;
+      if (nearFire) coldGain = -COLD_DECAY * 1.6;
+      else if (coldGain === 0) coldGain = -COLD_DECAY;
+      const cold = Math.min(100, Math.max(0, v.cold + coldGain * step));
+
+      let damage = 0;
+      let cause = '';
+      if (hunger <= 0) { damage += STARVE_DPS * step; cause = 'голод'; }
+      if (thirst <= 0) { damage += STARVE_DPS * step; cause = 'жажда'; }
+      if (cold >= COLD_DAMAGE_AT) { damage += COLD_DPS * step; cause = 'холод'; }
+
+      const changed = Math.abs(hunger - v.hunger) > 0.01 || Math.abs(thirst - v.thirst) > 0.01 || Math.abs(cold - v.cold) > 0.01;
+      p.vitals = { hunger, thirst, cold };
+      let death: DamageOutcome | null = null;
+      if (damage > 0) {
+        const res = this.applyDamage(p, damage, now);
+        if (res.died) death = res;
+      }
+      if (changed || damage > 0 || p.vitalsDirty) {
+        p.vitalsDirty = false;
+        out.push({ id: p.id, vitals: p.vitals, damage, death, cause });
+      }
+    }
+    return out;
   }
 
   /** Подобрать мешок. */
@@ -249,7 +417,9 @@ export class Game {
     const bag = this.bags.get(bagId);
     if (!bag) return null;
     if (Math.hypot(bag.x - p.state.x, bag.z - p.state.z) > LOOT_RANGE) return null;
-    p.inv = { wood: p.inv.wood + bag.inv.wood, stone: p.inv.stone + bag.inv.stone };
+    for (const [item, n] of Object.entries(bag.inv)) {
+      p.inv = invAdd(p.inv, item as keyof typeof bag.inv, n ?? 0);
+    }
     this.bags.delete(bagId);
     return { inv: p.inv, bagId };
   }

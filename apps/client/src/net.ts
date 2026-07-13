@@ -2,11 +2,13 @@
 import {
   PROTOCOL_VERSION,
   type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
-  type Structure, type StructKind, type EdgeType, type LootBag,
+  type Structure, type StructKind, type EdgeType, type LootBag, type Vitals,
 } from '@p7/shared';
 
 export interface NetEvents {
-  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number): void;
+  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number, vitals: Vitals): void;
+  onVitals(v: Vitals): void;
+  onShot(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): void;
   onBuilt(s: Structure): void;
   onHp(hp: number): void;
   onHitmark(damage: number): void;
@@ -46,8 +48,10 @@ export class Net {
       switch (msg.t) {
         case 'welcome':
           this.timeOffset = msg.time - Date.now();
-          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp);
+          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp, msg.vitals);
           break;
+        case 'vitals': this.events.onVitals(msg.v); break;
+        case 'shot': this.events.onShot(msg.fx, msg.fy, msg.fz, msg.tx, msg.ty, msg.tz); break;
         case 'built': this.events.onBuilt(msg.s); break;
         case 'hp': this.events.onHp(msg.hp); break;
         case 'hitmark': this.events.onHitmark(msg.damage); break;
@@ -104,6 +108,12 @@ export class Net {
   sendLoot(bagId: number): void {
     this.send({ t: 'loot', bagId });
   }
+
+  sendShoot(): void { this.send({ t: 'shoot' }); }
+  sendCraft(recipe: string): void { this.send({ t: 'craft', recipe }); }
+  sendTool(tool: string): void { this.send({ t: 'tool', tool }); }
+  sendEat(): void { this.send({ t: 'eat' }); }
+  sendDrink(): void { this.send({ t: 'drink' }); }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */
   serverNow(): number {

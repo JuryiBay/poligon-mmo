@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   TICK_RATE, SNAPSHOT_RATE, PROTOCOL_VERSION, sanitizeName, sanitizeChat, CHAT_COOLDOWN_MS,
-  type ClientMsg, type ServerMsg,
+  type ClientMsg, type ServerMsg, type Inventory,
 } from '@p7/shared';
 import { Game } from './game.js';
 import { Db } from './db.js';
@@ -44,13 +44,35 @@ try {
   app.log.error({ err }, 'SQLite недоступен — работаю без сохранений');
 }
 
-function persist(tok: string | undefined, savedInv: { wood: number; stone: number }): void {
+function persist(tok: string | undefined, savedInv: Inventory): void {
   game.saveByToken(tok, savedInv);
   if (db && tok) db.savePlayer(tok, savedInv);
 }
 
 function send(ws: WebSocket, msg: ServerMsg): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+/** Общая обработка урона по игроку (удар/стрела): рассылка hp/смерти/мешка. */
+function handleDamageOutcome(attackerId: string, res: import('./game.js').DamageOutcome, damage = 0): void {
+  const attackerWs = sockets.get(attackerId);
+  if (attackerWs) send(attackerWs, { t: 'hitmark', damage: damage || 25 });
+  const victimWs = sockets.get(res.victimId);
+  if (victimWs) send(victimWs, { t: 'hp', hp: res.hp });
+  if (res.died) {
+    const killer = game.players.get(attackerId)?.name ?? '???';
+    if (victimWs) {
+      send(victimWs, { t: 'death', by: killer });
+      if (res.respawn) {
+        send(victimWs, { t: 'respawn', x: res.respawn.x, y: res.respawn.y, z: res.respawn.z, hp: 100 });
+      }
+    }
+    broadcast({ t: 'kill', killer, victim: res.victimName });
+    if (res.bag) broadcast({ t: 'bag', bag: res.bag });
+    const victim = game.players.get(res.victimId);
+    if (victim) persist(victim.token, victim.inv);
+    app.log.info({ killer, victim: res.victimName }, 'убийство');
+  }
 }
 function broadcast(msg: ServerMsg, exceptId?: string): void {
   const raw = JSON.stringify(msg);
@@ -97,6 +119,7 @@ wss.on('connection', (ws) => {
         structures: game.build.list(),
         bags: game.listBags(),
         hp: player.hp,
+        vitals: player.vitals,
       });
       const [me] = game.snapshotPlayers().filter((p) => p.id === id);
       broadcast({ t: 'joined', p: me }, id);
@@ -112,29 +135,35 @@ wss.on('connection', (ws) => {
       }
     } else if (msg.t === 'attack' && joined) {
       const res = game.melee(id, Date.now());
+      if (res) handleDamageOutcome(id, res);
+    } else if (msg.t === 'shoot' && joined) {
+      const res = game.shoot(id, Date.now());
       if (res) {
-        send(ws, { t: 'hitmark', damage: 25 });
-        const victimWs = sockets.get(res.victimId);
-        if (victimWs) send(victimWs, { t: 'hp', hp: res.hp });
-        if (res.died) {
-          const killer = game.players.get(id)?.name ?? '???';
-          if (victimWs) {
-            send(victimWs, { t: 'death', by: killer });
-            if (res.respawn) {
-              send(victimWs, {
-                t: 'respawn',
-                x: res.respawn.x, y: res.respawn.y, z: res.respawn.z,
-                hp: 100,
-              });
-            }
-          }
-          broadcast({ t: 'kill', killer, victim: res.victimName });
-          if (res.bag) broadcast({ t: 'bag', bag: res.bag });
-          const victim = game.players.get(res.victimId);
-          if (victim) persist(victim.token, victim.inv);
-          app.log.info({ killer, victim: res.victimName }, 'убийство');
-        }
+        const p = game.players.get(id);
+        if (p) send(ws, { t: 'inv', inv: p.inv }); // стрела потрачена
+        broadcast({
+          t: 'shot',
+          fx: res.from.x, fy: res.from.y, fz: res.from.z,
+          tx: res.to.x, ty: res.to.y, tz: res.to.z,
+        });
+        if (res.outcome) handleDamageOutcome(id, res.outcome, 40);
       }
+    } else if (msg.t === 'craft' && joined) {
+      const res = game.craft(id, msg.recipe);
+      if (res) send(ws, { t: 'inv', inv: res.inv });
+      if (res) persist(token, res.inv);
+    } else if (msg.t === 'tool' && joined) {
+      game.setTool(id, msg.tool);
+    } else if (msg.t === 'eat' && joined) {
+      const res = game.eat(id, Date.now());
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        send(ws, { t: 'vitals', v: res.vitals });
+        persist(token, res.inv);
+      }
+    } else if (msg.t === 'drink' && joined) {
+      const v = game.drink(id, Date.now());
+      if (v) send(ws, { t: 'vitals', v });
     } else if (msg.t === 'loot' && joined) {
       const res = game.loot(id, msg.bagId);
       if (res) {
@@ -190,6 +219,30 @@ setInterval(() => {
   }
   for (const bagId of game.tickBags(Date.now())) {
     broadcast({ t: 'bagGone', id: bagId });
+  }
+
+  // выживание: голод/жажда/холод, возможна смерть от среды
+  for (const ev of game.tickVitals(dt, Date.now())) {
+    const ws = sockets.get(ev.id);
+    if (!ws) continue;
+    send(ws, { t: 'vitals', v: ev.vitals });
+    if (ev.damage > 0) {
+      const p = game.players.get(ev.id);
+      if (p && !ev.death) send(ws, { t: 'hp', hp: p.hp });
+    }
+    if (ev.death) {
+      send(ws, { t: 'death', by: ev.cause });
+      if (ev.death.respawn) {
+        send(ws, {
+          t: 'respawn',
+          x: ev.death.respawn.x, y: ev.death.respawn.y, z: ev.death.respawn.z, hp: 100,
+        });
+      }
+      broadcast({ t: 'kill', killer: ev.cause, victim: ev.death.victimName });
+      if (ev.death.bag) broadcast({ t: 'bag', bag: ev.death.bag });
+      const victim = game.players.get(ev.id);
+      if (victim) persist(victim.token, victim.inv);
+    }
   }
 
   snapAccum += dt;
