@@ -53,6 +53,7 @@
   /* тач-управление: скрыто везде, кроме тач-устройств (важно: !important,
      иначе display:grid у .tbtn перебивает это правило) */
   body:not(.touch) .touch-only { display: none !important; }
+  body.touch #hotkeys { display: none !important; }
   #joy {
     position: absolute; width: 120px; height: 120px; border-radius: 50%;
     border: 2px solid rgba(232,228,216,.35); background: rgba(11,15,13,.25);
@@ -165,6 +166,13 @@
     <div style="color:var(--fog);font-size:12px;">твой лут остался в мешке на месте смерти…<br>высадка на берег…</div>
   </div>
   <div id="hint" style="position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:13px;color:var(--paper);background:rgba(11,15,13,.6);padding:4px 10px;border:1px solid #35443a;display:none;"></div>
+  <div id="hotkeys" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 118px);font-size:11px;color:var(--fog);background:rgba(11,15,13,.45);padding:4px 8px;line-height:1.7;">
+    <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
+  </div>
+  <div id="inv-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:6px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(300px,86vw);z-index:22;">
+    <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🎒 ИНВЕНТАРЬ <span style="float:right;color:var(--fog);font-size:11px;">[TAB]</span></div>
+    <div id="inv-list" style="display:flex;flex-direction:column;gap:4px;font-size:13px;"></div>
+  </div>
   <div id="chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 14px);width:min(320px,70vw);font-size:12px;line-height:1.5;">
     <div id="chat-log" style="display:flex;flex-direction:column;gap:2px;margin-bottom:6px;"></div>
     <input id="chat-input" maxlength="120" placeholder="Enter — чат"
@@ -217,10 +225,12 @@
 
 <div id="start">
   <h1>ПОЛИГОН<b>‑7</b></h1>
-  <p>Секретный советский полигон в тайге. Выживи. Построй. Удержи.<br>
-     ПК: WASD + мышь, ЛКМ — удар, Shift — бег, Space — прыжок.<br>
-     Телефон: левый палец — джойстик, правый — камера, АТАКА — бить.<br>
-     Подойди к дереву или камню и бей — собирай ресурсы.</p>
+  <p>Секретный советский полигон в тайге. Выживи. Построй. Удержи.<br><br>
+     <b style="color:#e8e4d8">ПК:</b> WASD + мышь · ЛКМ — бить/ставить · Shift — бег · Space — прыжок<br>
+     B — стройка · C — крафт · TAB — инвентарь · E — взять/пить · F — есть<br>
+     <b style="color:#e8e4d8">Телефон:</b> левый палец — джойстик, правый — камера, кнопка АТАКА<br><br>
+     Руби лес и камни → крафти копьё и лук → строй дом с костром →<br>
+     ешь ягоды, пей у воды, грейся у огня — ночь и север убивают.</p>
   <input id="name" maxlength="24" placeholder="Позывной" autocomplete="off">
   <button id="play">ВЫСАДИТЬСЯ</button>
 </div>

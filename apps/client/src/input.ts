@@ -175,7 +175,10 @@ export class Controller {
     sensVal.textContent = `×${this.sens.toFixed(1)}`;
     invy.checked = this.invertY;
 
-    document.getElementById('btn-set')!.addEventListener('click', () => panel.classList.add('open'));
+    document.getElementById('btn-set')!.addEventListener('click', () => {
+      panel.classList.add('open');
+      if (document.pointerLockElement) document.exitPointerLock();
+    });
     document.getElementById('set-close')!.addEventListener('click', () => panel.classList.remove('open'));
     sensInput.addEventListener('input', () => {
       this.sens = Number(sensInput.value);

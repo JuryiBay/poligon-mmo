@@ -5,7 +5,7 @@ import type { Cost } from './items.js';
 
 export const CELL = 2;                 // размер ячейки, м
 export const WALL_H = 2.5;             // высота стены, м
-export const BUILD_RANGE = 7;          // дальность постановки от игрока, м
+export const BUILD_RANGE = 9;          // дальность постановки от игрока, м
 export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
@@ -130,7 +130,7 @@ export class BuildState {
    */
   canPlace(kind: StructKind, gx: number, gz: number, et: EdgeType | null): number | null {
     if (!Number.isInteger(gx) || !Number.isInteger(gz)) return null;
-    if (Math.abs(gx) > 40 || Math.abs(gz) > 40) return null;
+    if (Math.abs(gx) > 85 || Math.abs(gz) > 85) return null;
 
     if (kind === 'campfire') {
       if (this.campfires.get(BuildState.fKey(gx, gz))) return null;

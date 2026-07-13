@@ -1,16 +1,19 @@
-// Визуальный мир: рельеф/лес из общего детерминированного кода + ориентиры.
-// День/ночь считаются от СЕРВЕРНОГО времени — у всех игроков одно небо.
+// Визуальный мир: большой остров, лес через InstancedMesh (сотни деревьев —
+// единицы draw-call'ов), день/ночь от серверного времени.
 import * as THREE from 'three';
-import { terrainH, generatePlacements, nightK, type Placement, type PlacementKind } from '@p7/shared';
+import { terrainH, generatePlacements, nightK, SNOW_Z, type Placement, type PlacementKind } from '@p7/shared';
 
-// день/ночь считаются в @p7/shared — сервер и клиент видят одно небо
 export { nightK } from '@p7/shared';
 
-interface NodeVisual {
-  obj: THREE.Object3D;
+interface NodeInstance {
   kind: PlacementKind;
-  baseScale: THREE.Vector3;
-  baseRotZ: number;
+  x: number; y: number; z: number;
+  rotY: number;
+  scale: number;
+  extraRotZ: number;
+  extraScale: number;
+  visible: boolean;
+  slot: number; // индекс в инстанс-мешах своего вида
 }
 
 interface NodeAnim {
@@ -19,39 +22,47 @@ interface NodeAnim {
   t: number;
 }
 
+const M = new THREE.Matrix4();
+const Q = new THREE.Quaternion();
+const E = new THREE.Euler();
+const V = new THREE.Vector3();
+
 export class World {
   readonly scene = new THREE.Scene();
   readonly placements: Placement[] = generatePlacements();
-  /** Отладка: форс времени суток (0 день … 1 ночь), null = серверное время. */
   forcedNight: number | null = null;
-  private nodeVisuals = new Map<number, NodeVisual>();
+
+  private nodes = new Map<number, NodeInstance>();
   private anims: NodeAnim[] = [];
+  private im: Record<string, THREE.InstancedMesh> = {};
+  private dirty = new Set<string>();
+
   private stars!: THREE.Points;
   private sparks!: THREE.Points;
   private sparkSeeds!: Float32Array;
   private smoke: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
-  private water: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  private starMat: THREE.PointsMaterial;
-  private fireLight: THREE.PointLight;
-  private flameOuter: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
-  private flameInner: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
-  private beacon: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  private water!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  private starMat!: THREE.PointsMaterial;
+  private fireLight!: THREE.PointLight;
+  private flameOuter!: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  private flameInner!: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  private beacon!: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
 
   private DAY = {
-    sky: new THREE.Color('#a9c3ce'), fogNear: 55, fogFar: 190,
-    sunColor: new THREE.Color('#ffe2b8'), sunInt: 2.4, sunPos: new THREE.Vector3(45, 38, 22),
+    sky: new THREE.Color('#a9c3ce'), fogNear: 90, fogFar: 470,
+    sunColor: new THREE.Color('#ffe2b8'), sunInt: 2.4, sunPos: new THREE.Vector3(140, 120, 70),
     hemiInt: 0.75, stars: 0, fire: 14, water: new THREE.Color('#2e4a52'),
   };
   private NIGHT = {
-    sky: new THREE.Color('#0a1322'), fogNear: 30, fogFar: 150,
-    sunColor: new THREE.Color('#8fb4d8'), sunInt: 0.4, sunPos: new THREE.Vector3(-38, 42, -15),
+    sky: new THREE.Color('#0a1322'), fogNear: 45, fogFar: 330,
+    sunColor: new THREE.Color('#8fb4d8'), sunInt: 0.4, sunPos: new THREE.Vector3(-120, 130, -50),
     hemiInt: 0.24, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
   };
 
   constructor(shadows: boolean) {
-    this.scene.fog = new THREE.Fog(this.DAY.sky.clone(), 55, 190);
+    this.scene.fog = new THREE.Fog(this.DAY.sky.clone(), this.DAY.fogNear, this.DAY.fogFar);
     this.scene.background = this.DAY.sky.clone();
 
     this.hemi = new THREE.HemisphereLight('#bcd2de', '#33473a', 0.75);
@@ -61,24 +72,20 @@ export class World {
     if (shadows) {
       this.sun.castShadow = true;
       this.sun.shadow.mapSize.set(2048, 2048);
-      Object.assign(this.sun.shadow.camera, { left: -50, right: 50, top: 50, bottom: -50, far: 170 });
+      Object.assign(this.sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, far: 500 });
     }
     this.scene.add(this.sun);
 
     this.buildTerrain(shadows);
-    this.water = this.buildWater();
-    this.buildForest(shadows);
+    this.buildWater();
+    this.buildForestInstanced(shadows);
     this.buildMountains();
-    this.starMat = this.buildStars();
-    const fire = this.buildLandmarks(shadows);
-    this.fireLight = fire.light;
-    this.flameOuter = fire.outer;
-    this.flameInner = fire.inner;
-    this.beacon = fire.beacon;
+    this.buildStars();
+    this.buildLandmarks(shadows);
   }
 
   private buildTerrain(shadows: boolean): void {
-    const geo = new THREE.PlaneGeometry(120, 120, 72, 72);
+    const geo = new THREE.PlaneGeometry(340, 340, 150, 150);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) pos.setY(i, terrainH(pos.getX(i), pos.getZ(i)));
@@ -95,10 +102,10 @@ export class World {
       const h = (p.getY(f) + p.getY(f + 1) + p.getY(f + 2)) / 3;
       const zAvg = (p.getZ(f) + p.getZ(f + 1) + p.getZ(f + 2)) / 3;
       if (h < 0.85) c.copy(sand);
-      else if (h < 3.2) c.copy(grass).lerp(dark, (h - 0.85) / 2.35);
-      else if (h < 4.6) c.copy(dark).lerp(rock, (h - 3.2) / 1.4);
-      else c.copy(rock).lerp(snow, Math.min(1, (h - 4.6) / 1.2));
-      if (zAvg < -14 && h > 1.2) c.lerp(snow, Math.min(0.55, (-zAvg - 14) / 18));
+      else if (h < 5.5) c.copy(grass).lerp(dark, (h - 0.85) / 4.65);
+      else if (h < 9) c.copy(dark).lerp(rock, (h - 5.5) / 3.5);
+      else c.copy(rock).lerp(snow, Math.min(1, (h - 9) / 2.5));
+      if (zAvg < SNOW_Z && h > 1.2) c.lerp(snow, Math.min(0.6, (SNOW_Z - zAvg) / 60));
       const jit = 0.94 + Math.abs(Math.sin(f * 12.9898)) * 0.12;
       for (let v = 0; v < 3; v++) {
         colors[(f + v) * 3] = c.r * jit;
@@ -113,143 +120,205 @@ export class World {
     this.scene.add(mesh);
   }
 
-  private buildWater() {
-    const water = new THREE.Mesh(
-      new THREE.PlaneGeometry(500, 500),
+  private buildWater(): void {
+    this.water = new THREE.Mesh(
+      new THREE.PlaneGeometry(1400, 1400),
       new THREE.MeshStandardMaterial({
         color: '#2e4a52', transparent: true, opacity: 0.86, roughness: 0.35, metalness: 0.1,
       })
     );
-    water.rotation.x = -Math.PI / 2;
-    water.position.y = 0.55;
-    this.scene.add(water);
-    return water;
+    this.water.rotation.x = -Math.PI / 2;
+    this.water.position.y = 0.55;
+    this.scene.add(this.water);
   }
 
-  private buildForest(shadows: boolean): void {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5d4630', flatShading: true });
-    const leafA = new THREE.MeshStandardMaterial({ color: '#2f5038', flatShading: true });
-    const leafB = new THREE.MeshStandardMaterial({ color: '#3a5c40', flatShading: true });
-    const leafSnow = new THREE.MeshStandardMaterial({ color: '#5f7a68', flatShading: true });
-    const capSnow = new THREE.MeshStandardMaterial({ color: '#dbe4e0', flatShading: true });
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true });
-
-    const bushMat = new THREE.MeshStandardMaterial({ color: '#3f6a3a', flatShading: true });
-    const berryMat = new THREE.MeshStandardMaterial({ color: '#c9503e', flatShading: true });
-
+  /** Лес: InstancedMesh на каждую деталь — 8 draw-call'ов на тысячу объектов. */
+  private buildForestInstanced(shadows: boolean): void {
+    const pines: number[] = [], snows: number[] = [], rocks: number[] = [], bushes: number[] = [];
     this.placements.forEach((pl, id) => {
-      let obj: THREE.Object3D;
-      if (pl.kind === 'bush') {
-        const g = new THREE.Group();
-        const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.65, 0), bushMat);
-        body.scale.y = 0.62;
-        body.position.y = 0.32;
-        body.castShadow = shadows;
-        g.add(body);
-        for (let i = 0; i < 5; i++) {
-          const berry = new THREE.Mesh(new THREE.SphereGeometry(0.055, 5, 5), berryMat);
-          const a = (i / 5) * Math.PI * 2 + pl.rot;
-          berry.position.set(Math.cos(a) * 0.45, 0.4 + (i % 2) * 0.16, Math.sin(a) * 0.45);
-          g.add(berry);
-        }
-        g.scale.setScalar(pl.scale);
-        g.rotation.y = pl.rot;
-        g.position.set(pl.x, pl.y - 0.03, pl.z);
-        obj = g;
-        this.scene.add(obj);
-        this.nodeVisuals.set(id, { obj, kind: pl.kind, baseScale: obj.scale.clone(), baseRotZ: obj.rotation.z });
-        return;
-      }
-      if (pl.kind === 'rock') {
-        const rk = new THREE.Mesh(new THREE.IcosahedronGeometry(0.4 + pl.scale, 0), rockMat);
-        rk.scale.y = 0.6 + (pl.scale % 0.5);
-        rk.rotation.set(pl.rot, pl.rot * 2, pl.rot * 0.5);
-        rk.position.set(pl.x, pl.y, pl.z);
-        rk.castShadow = shadows;
-        obj = rk;
-      } else {
-        const g = new THREE.Group();
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.1, 5), trunkMat);
-        trunk.position.y = 0.55;
-        g.add(trunk);
-        const leaf = pl.kind === 'pineSnow' ? leafSnow : (pl.rot > Math.PI ? leafA : leafB);
-        const tiers: Array<[number, number, number]> = [[1.35, 1.7, 1.35], [1.05, 1.5, 2.35], [0.7, 1.3, 3.25]];
-        for (const [r, h, y] of tiers) {
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), leaf);
-          cone.position.y = y;
-          cone.castShadow = shadows;
-          g.add(cone);
-        }
-        if (pl.kind === 'pineSnow') {
-          const cap = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.7, 6), capSnow);
-          cap.position.y = 3.75;
-          g.add(cap);
-        }
-        g.scale.setScalar(pl.scale);
-        g.rotation.y = pl.rot;
-        g.position.set(pl.x, pl.y - 0.05, pl.z);
-        obj = g;
-      }
-      this.scene.add(obj);
-      this.nodeVisuals.set(id, {
-        obj, kind: pl.kind, baseScale: obj.scale.clone(), baseRotZ: obj.rotation.z,
-      });
+      if (pl.kind === 'pine') pines.push(id);
+      else if (pl.kind === 'pineSnow') snows.push(id);
+      else if (pl.kind === 'rock') rocks.push(id);
+      else bushes.push(id);
     });
+    const pineAll = [...pines, ...snows];
+
+    const mk = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, count: number, color = false) => {
+      const m = new THREE.InstancedMesh(geo, mat, Math.max(count, 1));
+      m.castShadow = shadows;
+      m.frustumCulled = false;
+      if (color) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+      this.scene.add(m);
+      this.im[key] = m;
+      return m;
+    };
+
+    mk('trunk', new THREE.CylinderGeometry(0.14, 0.22, 1.1, 5), new THREE.MeshStandardMaterial({ color: '#5d4630', flatShading: true }), pineAll.length);
+    const leafMat = new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true });
+    mk('leaf1', new THREE.ConeGeometry(1.35, 1.7, 6), leafMat, pineAll.length, true);
+    mk('leaf2', new THREE.ConeGeometry(1.05, 1.5, 6), leafMat, pineAll.length, true);
+    mk('leaf3', new THREE.ConeGeometry(0.7, 1.3, 6), leafMat, pineAll.length, true);
+    mk('cap', new THREE.ConeGeometry(0.55, 0.7, 6), new THREE.MeshStandardMaterial({ color: '#dbe4e0', flatShading: true }), snows.length);
+    mk('rock', new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true }), rocks.length);
+    mk('bush', new THREE.IcosahedronGeometry(0.65, 0), new THREE.MeshStandardMaterial({ color: '#3f6a3a', flatShading: true }), bushes.length);
+    mk('berry', new THREE.SphereGeometry(0.055, 5, 5), new THREE.MeshStandardMaterial({ color: '#c9503e', flatShading: true }), bushes.length * 5);
+
+    const green1 = new THREE.Color('#2f5038'), green2 = new THREE.Color('#3a5c40');
+    const paleSnow = new THREE.Color('#5f7a68');
+
+    pineAll.forEach((id, slot) => {
+      const pl = this.placements[id];
+      this.nodes.set(id, {
+        kind: pl.kind, x: pl.x, y: pl.y - 0.05, z: pl.z,
+        rotY: pl.rot, scale: pl.scale, extraRotZ: 0, extraScale: 1, visible: true, slot,
+      });
+      const col = pl.kind === 'pineSnow' ? paleSnow : (pl.rot > Math.PI ? green1 : green2);
+      for (const k of ['leaf1', 'leaf2', 'leaf3']) this.im[k].setColorAt(slot, col);
+      this.writeNode(id);
+    });
+    snows.forEach((id, capSlot) => {
+      const n = this.nodes.get(id)!;
+      (n as NodeInstance & { capSlot?: number }).capSlot = capSlot;
+      this.writeNode(id);
+    });
+    rocks.forEach((id, slot) => {
+      const pl = this.placements[id];
+      this.nodes.set(id, {
+        kind: 'rock', x: pl.x, y: pl.y, z: pl.z,
+        rotY: pl.rot, scale: 0.4 + pl.scale, extraRotZ: 0, extraScale: 1, visible: true, slot,
+      });
+      this.writeNode(id);
+    });
+    bushes.forEach((id, slot) => {
+      const pl = this.placements[id];
+      this.nodes.set(id, {
+        kind: 'bush', x: pl.x, y: pl.y - 0.03, z: pl.z,
+        rotY: pl.rot, scale: pl.scale, extraRotZ: 0, extraScale: 1, visible: true, slot,
+      });
+      this.writeNode(id);
+    });
+    for (const k of Object.keys(this.im)) {
+      this.im[k].instanceMatrix.needsUpdate = true;
+      if (this.im[k].instanceColor) this.im[k].instanceColor!.needsUpdate = true;
+    }
   }
 
-  // ── анимации нод добычи ─────────────────────────────────────
+  /** Пересчитать матрицы всех инстансов узла с учётом анимаций. */
+  private writeNode(id: number): void {
+    const n = this.nodes.get(id);
+    if (!n) return;
+    const s = n.visible ? n.scale * n.extraScale : 0.0001;
+    const setPart = (key: string, slot: number, offY: number, partScale = 1) => {
+      E.set(0, n.rotY, n.extraRotZ);
+      Q.setFromEuler(E);
+      // смещение части поворачивается вместе с деревом (падение — вокруг корня)
+      V.set(0, offY * n.scale, 0).applyQuaternion(Q);
+      M.compose(
+        V.set(n.x + V.x, n.y + V.y, n.z + V.z),
+        Q,
+        new THREE.Vector3(s * partScale, s * partScale, s * partScale),
+      );
+      this.im[key].setMatrixAt(slot, M);
+      this.dirty.add(key);
+    };
+
+    if (n.kind === 'pine' || n.kind === 'pineSnow') {
+      setPart('trunk', n.slot, 0.55);
+      setPart('leaf1', n.slot, 1.35);
+      setPart('leaf2', n.slot, 2.35);
+      setPart('leaf3', n.slot, 3.25);
+      const capSlot = (n as NodeInstance & { capSlot?: number }).capSlot;
+      if (n.kind === 'pineSnow' && capSlot !== undefined) setPart('cap', capSlot, 3.75);
+    } else if (n.kind === 'rock') {
+      E.set(n.rotY, n.rotY * 2, n.rotY * 0.5 + n.extraRotZ);
+      Q.setFromEuler(E);
+      M.compose(
+        V.set(n.x, n.y, n.z),
+        Q,
+        new THREE.Vector3(s, s * 0.7, s),
+      );
+      this.im.rock.setMatrixAt(n.slot, M);
+      this.dirty.add('rock');
+    } else {
+      // куст: тело + 5 ягод
+      E.set(0, n.rotY, n.extraRotZ);
+      Q.setFromEuler(E);
+      M.compose(V.set(n.x, n.y + 0.32 * n.scale, n.z), Q, new THREE.Vector3(s, s * 0.62, s));
+      this.im.bush.setMatrixAt(n.slot, M);
+      this.dirty.add('bush');
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 + n.rotY;
+        M.compose(
+          V.set(
+            n.x + Math.cos(a) * 0.45 * n.scale,
+            n.y + (0.4 + (i % 2) * 0.16) * n.scale,
+            n.z + Math.sin(a) * 0.45 * n.scale,
+          ),
+          Q,
+          new THREE.Vector3(s, s, s),
+        );
+        this.im.berry.setMatrixAt(n.slot * 5 + i, M);
+      }
+      this.dirty.add('berry');
+    }
+  }
+
+  private flushDirty(): void {
+    for (const k of this.dirty) this.im[k].instanceMatrix.needsUpdate = true;
+    this.dirty.clear();
+  }
+
+  // ── анимации нод ────────────────────────────────
   shakeNode(id: number): void {
-    if (this.nodeVisuals.has(id)) this.anims.push({ id, type: 'shake', t: 0 });
+    if (this.nodes.has(id)) this.anims.push({ id, type: 'shake', t: 0 });
   }
 
-  /** Нода выбита: дерево падает, камень рассыпается. instant — без анимации. */
   depleteNode(id: number, instant = false): void {
-    const v = this.nodeVisuals.get(id);
-    if (!v) return;
-    if (instant) { v.obj.visible = false; return; }
+    const n = this.nodes.get(id);
+    if (!n) return;
+    if (instant) { n.visible = false; this.writeNode(id); return; }
     this.anims = this.anims.filter((a) => a.id !== id);
     this.anims.push({ id, type: 'fall', t: 0 });
   }
 
   respawnNode(id: number): void {
-    const v = this.nodeVisuals.get(id);
-    if (!v) return;
+    const n = this.nodes.get(id);
+    if (!n) return;
     this.anims = this.anims.filter((a) => a.id !== id);
-    v.obj.visible = true;
-    v.obj.rotation.z = v.baseRotZ;
+    n.visible = true;
+    n.extraRotZ = 0;
     this.anims.push({ id, type: 'respawn', t: 0 });
   }
 
   private stepAnims(dt: number): void {
     const done: NodeAnim[] = [];
     for (const a of this.anims) {
-      const v = this.nodeVisuals.get(a.id);
-      if (!v) { done.push(a); continue; }
+      const n = this.nodes.get(a.id);
+      if (!n) { done.push(a); continue; }
       a.t += dt;
       if (a.type === 'shake') {
         const k = Math.min(a.t / 0.2, 1);
-        const pulse = 1 + Math.sin(k * Math.PI * 3) * 0.07 * (1 - k);
-        v.obj.scale.copy(v.baseScale).multiplyScalar(pulse);
-        if (k >= 1) { v.obj.scale.copy(v.baseScale); done.push(a); }
+        n.extraScale = 1 + Math.sin(k * Math.PI * 3) * 0.07 * (1 - k);
+        if (k >= 1) { n.extraScale = 1; done.push(a); }
       } else if (a.type === 'fall') {
         const k = Math.min(a.t / 0.9, 1);
-        if (v.kind === 'rock' || v.kind === 'bush') {
-          v.obj.scale.copy(v.baseScale).multiplyScalar(Math.max(0.02, 1 - k));
+        if (n.kind === 'rock' || n.kind === 'bush') {
+          n.extraScale = Math.max(0.02, 1 - k);
         } else {
-          v.obj.rotation.z = v.baseRotZ + k * k * 1.5; // валится с ускорением
+          n.extraRotZ = k * k * 1.5;
         }
         if (k >= 1) {
-          v.obj.visible = false;
-          v.obj.rotation.z = v.baseRotZ;
-          v.obj.scale.copy(v.baseScale);
+          n.visible = false;
+          n.extraRotZ = 0;
+          n.extraScale = 1;
           done.push(a);
         }
       } else {
         const k = Math.min(a.t / 0.45, 1);
-        const e = 1 - Math.pow(1 - k, 3);
-        v.obj.scale.copy(v.baseScale).multiplyScalar(Math.max(0.02, e));
-        if (k >= 1) { v.obj.scale.copy(v.baseScale); done.push(a); }
+        n.extraScale = Math.max(0.02, 1 - Math.pow(1 - k, 3));
+        if (k >= 1) { n.extraScale = 1; done.push(a); }
       }
+      this.writeNode(a.id);
     }
     if (done.length) this.anims = this.anims.filter((a) => !done.includes(a));
   }
@@ -258,37 +327,37 @@ export class World {
     const mtn = new THREE.MeshStandardMaterial({ color: '#48565c', flatShading: true });
     const cap = new THREE.MeshStandardMaterial({ color: '#d7e0dd', flatShading: true });
     const list: Array<[number, number, number, number]> = [
-      [-95, -60, 22, 26], [-60, -105, 30, 34], [30, -115, 26, 30], [95, -70, 20, 24], [120, 10, 16, 20],
+      [-330, -210, 70, 85], [-200, -370, 95, 110], [110, -390, 85, 95],
+      [330, -240, 65, 80], [400, 40, 55, 65], [-380, 90, 50, 60],
     ];
     for (const [x, z, r, h] of list) {
       const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mtn);
-      m.position.set(x, h / 2 - 3, z);
+      m.position.set(x, h / 2 - 8, z);
       this.scene.add(m);
       const cp = new THREE.Mesh(new THREE.ConeGeometry(r * 0.34, h * 0.3, 7), cap);
-      cp.position.set(x, h - h * 0.16 - 3, z);
+      cp.position.set(x, h - h * 0.16 - 8, z);
       this.scene.add(cp);
     }
   }
 
-  private buildStars(): THREE.PointsMaterial {
+  private buildStars(): void {
     const geo = new THREE.BufferGeometry();
     const pts: number[] = [];
-    for (let i = 0; i < 450; i++) {
-      const a = (i * 2.399963) % (Math.PI * 2); // золотой угол — равномерно и детерминированно
+    for (let i = 0; i < 500; i++) {
+      const a = (i * 2.399963) % (Math.PI * 2);
       const e = ((i * 73) % 100) / 100 * Math.PI * 0.48;
-      const R = 190;
+      const R = 520;
       pts.push(Math.cos(a) * Math.cos(e) * R, Math.sin(e) * R + 5, Math.sin(a) * Math.cos(e) * R);
     }
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const mat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 0.9, transparent: true, opacity: 0 });
-    this.stars = new THREE.Points(geo, mat);
+    this.starMat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 2.2, transparent: true, opacity: 0 });
+    this.stars = new THREE.Points(geo, this.starMat);
     this.stars.visible = false;
     this.scene.add(this.stars);
-    return mat;
   }
 
-  /** Ориентиры: недострой-база, костёр, радиовышка (как в концепте). */
-  private buildLandmarks(shadows: boolean) {
+  /** Ориентиры: недострой-база, костёр с искрами, радиовышка. */
+  private buildLandmarks(shadows: boolean): void {
     const wood = new THREE.MeshStandardMaterial({ color: '#8a6a42', flatShading: true, roughness: 0.9 });
     const woodDark = new THREE.MeshStandardMaterial({ color: '#6d5233', flatShading: true, roughness: 0.9 });
     const steel = new THREE.MeshStandardMaterial({ color: '#5a5f58', flatShading: true, metalness: 0.4, roughness: 0.6 });
@@ -329,33 +398,29 @@ export class World {
       log.position.y = 0.22;
       fire.add(log);
     }
-    const outer = new THREE.Mesh(
+    this.flameOuter = new THREE.Mesh(
       new THREE.ConeGeometry(0.42, 1.15, 6),
       new THREE.MeshBasicMaterial({ color: '#ff7a26', transparent: true, opacity: 0.85 }));
-    outer.position.y = 0.75; fire.add(outer);
-    const inner = new THREE.Mesh(
+    this.flameOuter.position.y = 0.75; fire.add(this.flameOuter);
+    this.flameInner = new THREE.Mesh(
       new THREE.ConeGeometry(0.22, 0.7, 6),
       new THREE.MeshBasicMaterial({ color: '#ffd66b' }));
-    inner.position.y = 0.62; fire.add(inner);
-    const light = new THREE.PointLight('#ff9a3d', 14, 22, 2);
-    light.position.y = 1.1; fire.add(light);
+    this.flameInner.position.y = 0.62; fire.add(this.flameInner);
+    this.fireLight = new THREE.PointLight('#ff9a3d', 14, 22, 2);
+    this.fireLight.position.y = 1.1; fire.add(this.fireLight);
 
-    // искры: летят вверх и гаснут
     const sparkGeo = new THREE.BufferGeometry();
     const sparkN = 40;
-    const sparkPos = new Float32Array(sparkN * 3);
     this.sparkSeeds = new Float32Array(sparkN * 2);
     for (let i = 0; i < sparkN; i++) {
-      this.sparkSeeds[i * 2] = Math.random() * Math.PI * 2;      // фаза
-      this.sparkSeeds[i * 2 + 1] = 0.5 + Math.random() * 0.9;    // скорость
+      this.sparkSeeds[i * 2] = Math.random() * Math.PI * 2;
+      this.sparkSeeds[i * 2 + 1] = 0.5 + Math.random() * 0.9;
     }
-    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sparkN * 3), 3));
     this.sparks = new THREE.Points(sparkGeo,
       new THREE.PointsMaterial({ color: '#ffb050', size: 0.09, transparent: true, opacity: 0.9 }));
     this.sparks.position.y = 0.6;
     fire.add(this.sparks);
-
-    // дым: три поднимающихся клуба
     const smokeMat = new THREE.MeshBasicMaterial({ color: '#5a6058', transparent: true, opacity: 0.25, depthWrite: false });
     for (let i = 0; i < 3; i++) {
       const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), smokeMat.clone());
@@ -363,7 +428,6 @@ export class World {
       this.smoke.push(puff);
       fire.add(puff);
     }
-
     fire.position.set(9.5, terrainH(9.5, 7.5), 7.5);
     this.scene.add(fire);
 
@@ -386,18 +450,16 @@ export class World {
       tower.add(ring);
     });
     const cab = box(0.9, 0.7, 0.9, steel); cab.position.y = TH + 0.3; tower.add(cab);
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6),
+    this.beacon = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6),
       new THREE.MeshBasicMaterial({ color: '#ff2a1e' }));
-    beacon.position.y = TH + 3.0; tower.add(beacon);
+    this.beacon.position.y = TH + 3.0; tower.add(this.beacon);
     tower.position.set(-13, terrainH(-13, -9) - 0.2, -9);
     this.scene.add(tower);
-
-    return { light, outer, inner, beacon };
   }
 
-  /** Обновление атмосферы, огней и анимаций. t — секунды локально, serverNow — мс сервера. */
   update(t: number, dt: number, serverNow: number): void {
     this.stepAnims(dt);
+    this.flushDirty();
     const k = this.forcedNight ?? nightK(serverNow);
     const bg = this.scene.background as THREE.Color;
     bg.copy(this.DAY.sky).lerp(this.NIGHT.sky, k);
@@ -412,9 +474,8 @@ export class World {
     this.starMat.opacity = THREE.MathUtils.lerp(this.DAY.stars, this.NIGHT.stars, k);
     this.stars.visible = this.starMat.opacity > 0.03;
     this.water.material.color.copy(this.DAY.water).lerp(this.NIGHT.water, k);
-    this.water.position.y = 0.55 + Math.sin(t * 0.5) * 0.045; // прилив дышит
+    this.water.position.y = 0.55 + Math.sin(t * 0.5) * 0.045;
 
-    // искры костра — вверх по спирали, зацикленно
     const sp = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < sp.count; i++) {
       const phase = this.sparkSeeds[i * 2];
@@ -427,7 +488,6 @@ export class World {
         Math.sin(phase * 7 + t * 2 + life * 4) * rr);
     }
     sp.needsUpdate = true;
-    // дым поднимается и рассеивается
     for (const puff of this.smoke) {
       const ph = puff.userData.phase as number;
       const life = ((t * 0.25 + ph) % 1);

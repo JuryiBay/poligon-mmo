@@ -106,7 +106,7 @@ export class Game {
       id,
       name,
       color: PALETTE[this.colorIdx++ % PALETTE.length],
-      state: { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.PI, pitch: 0, grounded: true },
+      state: { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.atan2(sp.x, sp.z), pitch: 0, grounded: true },
       queue: [],
       lastSeq: 0,
       dtBudget: 0,
@@ -234,7 +234,7 @@ export class Game {
     victim.vitals = { hunger: 100, thirst: 100, cold: 0 };
     victim.vitalsDirty = true;
     const sp = findSpawn(Math.random());
-    victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.PI, pitch: 0, grounded: true };
+    victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.atan2(sp.x, sp.z), pitch: 0, grounded: true };
     victim.hp = PLAYER_MAX_HP;
     victim.queue = [];
     victim.dtBudget = 0;

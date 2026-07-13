@@ -34,7 +34,7 @@ if (shadows) {
 
 const world = new World(shadows);
 const remotes = new RemotePlayers(world.scene, shadows);
-const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 400);
+const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 900);
 camera.rotation.order = 'YXZ';
 world.scene.add(camera);
 
@@ -213,6 +213,8 @@ function updateResHud(): void {
     el.classList.toggle('none', tool !== 'axe' && invGet(inv, tool) <= 0);
   });
   (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', invGet(inv, 'berries') <= 0);
+  const invPanel = document.getElementById('inv-panel') as HTMLElement;
+  if (invPanel.style.display === 'flex') refreshInvPanel();
   document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
     const r = (el as HTMLElement).dataset.recipe ?? '';
     const recipe = RECIPES[r];
@@ -253,12 +255,14 @@ function floatText(text: string): void {
   setTimeout(() => el.remove(), 950);
 }
 
-/** Куда встанет деталь: снап к ячейке или ближайшему ребру перед игроком. */
+/** Куда встанет деталь: точка, куда смотришь (наклон камеры двигает дальность). */
 function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean; y: number } | null {
   if (!selfState) return null;
   const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
-  const ax = selfState.x + fx * 3.4;
-  const az = selfState.z + fz * 3.4;
+  const down = Math.max(0.12, -Math.sin(controller.pitch)); // смотришь ниже — ближе
+  const dist = Math.min(8.5, Math.max(2.2, (EYE_HEIGHT + 0.3) / down));
+  const ax = selfState.x + fx * dist;
+  const az = selfState.z + fz * dist;
 
   let gx: number, gz: number, et: EdgeType | null = null;
   if (selectedPiece === 'wall' || selectedPiece === 'doorway') {
@@ -343,9 +347,10 @@ const net = new Net({
     selfId = id;
     for (const p of players) {
       if (p.id === id) {
+        controller.yaw = p.yaw; // лицом к острову, а не к морю
         selfState = {
           x: p.x, y: p.y, z: p.z, vy: p.vy,
-          yaw: controller.yaw, pitch: controller.pitch, grounded: p.grounded,
+          yaw: p.yaw, pitch: controller.pitch, grounded: p.grounded,
         };
       } else {
         remotes.add(p);
@@ -399,8 +404,9 @@ const net = new Net({
     (document.getElementById('death') as HTMLElement).style.display = 'flex';
   },
   onRespawn(x, y, z, newHp) {
-    selfState = { x, y, z, vy: 0, yaw: Math.PI, pitch: 0, grounded: true };
-    controller.yaw = Math.PI;
+    const yaw = Math.atan2(x, z); // лицом к центру острова
+    selfState = { x, y, z, vy: 0, yaw, pitch: 0, grounded: true };
+    controller.yaw = yaw;
     controller.pitch = 0;
     pending = [];
     outbox = [];
@@ -476,8 +482,14 @@ document.getElementById('btn-build')!.addEventListener('click', () => setBuildMo
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (e.code === 'KeyB' && joined) setBuildMode(!buildMode);
+  if (e.code === 'Tab' && joined) {
+    e.preventDefault();
+    toggleInvPanel();
+  }
   if (e.code === 'KeyC' && joined) {
-    document.getElementById('craft-panel')!.classList.toggle('open');
+    const panel = document.getElementById('craft-panel')!;
+    panel.classList.toggle('open');
+    if (panel.classList.contains('open')) releaseCursor();
   }
   if (e.code === 'KeyE' && joined) {
     const bagId = nearestBag();
@@ -499,6 +511,49 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// панели: при открытии отпускаем захват мыши, чтобы можно было кликать
+function releaseCursor(): void {
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+const ITEM_NAMES: Record<string, string> = {
+  wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды',
+  spear: '🔱 Копьё', bow: '🏹 Лук', arrow: '➶ Стрелы',
+};
+
+function refreshInvPanel(): void {
+  const list = document.getElementById('inv-list') as HTMLElement;
+  list.innerHTML = '';
+  const entries = Object.entries(inv).filter(([, n]) => (n ?? 0) > 0);
+  if (entries.length === 0) {
+    const d = document.createElement('div');
+    d.style.color = 'var(--fog)';
+    d.textContent = 'Пусто. Иди руби лес!';
+    list.appendChild(d);
+    return;
+  }
+  for (const [id, n] of entries) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:space-between;border-bottom:1px dashed #35443a;padding:3px 0;';
+    const name = document.createElement('span');
+    name.textContent = ITEM_NAMES[id] ?? id;
+    const count = document.createElement('b');
+    count.textContent = `×${n}`;
+    row.append(name, count);
+    list.appendChild(row);
+  }
+}
+
+function toggleInvPanel(): void {
+  const panel = document.getElementById('inv-panel') as HTMLElement;
+  const open = panel.style.display !== 'flex';
+  panel.style.display = open ? 'flex' : 'none';
+  if (open) {
+    refreshInvPanel();
+    releaseCursor();
+  }
+}
+
 // хотбар и крафт
 document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
   el.addEventListener('click', () => selectTool((el as HTMLElement).dataset.tool as ToolId));
@@ -511,7 +566,9 @@ document.getElementById('btn-drink')!.addEventListener('click', () => {
   sfx.loot();
 });
 document.getElementById('btn-craft')!.addEventListener('click', () => {
-  document.getElementById('craft-panel')!.classList.toggle('open');
+  const panel = document.getElementById('craft-panel')!;
+  panel.classList.toggle('open');
+  if (panel.classList.contains('open')) releaseCursor();
 });
 document.getElementById('craft-close')!.addEventListener('click', () => {
   document.getElementById('craft-panel')!.classList.remove('open');

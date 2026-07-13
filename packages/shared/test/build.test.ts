@@ -23,7 +23,7 @@ describe('BuildState: правила постановки', () => {
 
   test('фундамент нельзя ставить за миром и на поляне ориентира', () => {
     const b = new BuildState();
-    expect(b.canPlace('foundation', 30, 30, null)).toBeNull();   // за WORLD_RADIUS
+    expect(b.canPlace('foundation', 80, 80, null)).toBeNull();   // за WORLD_RADIUS (160/√2≈113 < 160)
     expect(b.canPlace('foundation', 2, 2, null)).toBeNull();     // поляна базы-ориентира (5,3)⇒ячейка~(2,2)
   });
 

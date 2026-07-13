@@ -3,8 +3,8 @@
 import { terrainH, WORLD_RADIUS, MIN_FLOOR, PLAYER_RADIUS, resolveStatics, floorOverride, type Aabb } from './world.js';
 import type { BuildColliders } from './build.js';
 
-export const WALK_SPEED = 4.5;   // м/с
-export const RUN_SPEED = 7.0;    // м/с
+export const WALK_SPEED = 5.2;   // м/с — остров большой, ходим бодро
+export const RUN_SPEED = 8.5;    // м/с
 export const GRAVITY = 22;       // м/с²
 export const JUMP_VEL = 7.5;     // м/с
 export const EYE_HEIGHT = 1.62;  // камера над ногами, м
