@@ -71,6 +71,55 @@ export function generatePlacements(seed: number = WORLD_SEED): Placement[] {
   return out;
 }
 
+// ── статические коллайдеры (стены базы, вышка, костёр) ──────
+export interface Aabb {
+  minX: number; maxX: number;
+  minZ: number; maxZ: number;
+}
+
+export const PLAYER_RADIUS = 0.35;
+
+/** Мировые AABB построек-ориентиров. База в (5,3), вышка в (-13,-9), костёр (9.5,7.5). */
+export const STATIC_COLLIDERS: Aabb[] = [
+  { minX: 1.8, maxX: 8.2, minZ: -0.2, maxZ: 0.08 },   // задняя стена базы
+  { minX: 1.8, maxX: 2.08, minZ: -0.2, maxZ: 6.2 },   // левая стена
+  { minX: 7.92, maxX: 8.2, minZ: -0.2, maxZ: 6.2 },   // правая стена
+  { minX: 1.8, maxX: 4.1, minZ: 5.92, maxZ: 6.2 },    // фронт слева от двери
+  { minX: 5.9, maxX: 8.2, minZ: 5.92, maxZ: 6.2 },    // фронт справа от двери
+  { minX: -14.6, maxX: -11.4, minZ: -10.6, maxZ: -7.4 }, // опоры вышки
+  { minX: 8.6, maxX: 10.4, minZ: 6.6, maxZ: 8.4 },    // костёр — в огонь не встать
+];
+
+/** Пол базы приподнят фундаментом. */
+const BASE_FLOOR = { minX: 1.8, maxX: 8.2, minZ: -0.2, maxZ: 6.2 };
+
+export function floorOverride(x: number, z: number, terrain: number): number {
+  if (x >= BASE_FLOOR.minX && x <= BASE_FLOOR.maxX &&
+      z >= BASE_FLOOR.minZ && z <= BASE_FLOOR.maxZ) {
+    return Math.max(terrain, terrainH(5, 3) - 0.12 + 0.5);
+  }
+  return terrain;
+}
+
+/** Вытолкнуть точку из коллайдера (по оси минимального проникновения). */
+export function resolveStatics(x: number, z: number): { x: number; z: number } {
+  let px = x, pz = z;
+  for (const b of STATIC_COLLIDERS) {
+    const minX = b.minX - PLAYER_RADIUS, maxX = b.maxX + PLAYER_RADIUS;
+    const minZ = b.minZ - PLAYER_RADIUS, maxZ = b.maxZ + PLAYER_RADIUS;
+    if (px > minX && px < maxX && pz > minZ && pz < maxZ) {
+      const dxl = px - minX, dxr = maxX - px;
+      const dzl = pz - minZ, dzr = maxZ - pz;
+      const m = Math.min(dxl, dxr, dzl, dzr);
+      if (m === dxl) px = minX;
+      else if (m === dxr) px = maxX;
+      else if (m === dzl) pz = minZ;
+      else pz = maxZ;
+    }
+  }
+  return { x: px, z: pz };
+}
+
 // ── добыча ресурсов ──────────────────────────────────────────
 export const HARVEST_RANGE = 3.6;        // м до ноды
 export const HARVEST_COOLDOWN_MS = 400;  // между ударами

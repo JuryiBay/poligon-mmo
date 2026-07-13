@@ -267,6 +267,17 @@ function frame(): void {
   infoAccum += dt;
   if (infoAccum > 0.5 && joined && selfState) {
     infoAccum = 0;
+    const hintEl = document.getElementById('hint') as HTMLElement;
+    const target = pickTarget();
+    if (target !== null) {
+      const kind = world.placements[target].kind;
+      hintEl.textContent = kind === 'rock'
+        ? (controller.isTouch ? 'Камень — жми АТАКА' : 'Камень — бей ЛКМ')
+        : (controller.isTouch ? 'Сосна — жми АТАКА' : 'Сосна — бей ЛКМ');
+      hintEl.style.display = 'block';
+    } else {
+      hintEl.style.display = 'none';
+    }
     const night = nightK(serverNow) > 0.5;
     infoEl.innerHTML =
       `ПОЛИГОН‑7 · онлайн: ${remotes.count + 1}<br>` +

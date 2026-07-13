@@ -118,6 +118,36 @@ describe('симуляция движения', () => {
   });
 });
 
+describe('коллизии с постройками', () => {
+  const at = (x: number, z: number): PlayerState => ({
+    x, y: groundAt(x, z), z, vy: 0, yaw: 0, pitch: 0, grounded: true,
+  });
+
+  test('сквозь заднюю стену базы не пройти', () => {
+    let s = at(5, 1.2); // внутри базы, идём на север к стене (z≈0)
+    for (let i = 0; i < 120; i++) s = simStep(s, cmd({ my: 1, seq: i }));
+    expect(s.z).toBeGreaterThan(0.4); // упёрся, не прошёл (стена до z=0.08 + радиус)
+  });
+
+  test('дверной проём проходим', () => {
+    let s = at(5, 7.5); // снаружи, перед дверью
+    for (let i = 0; i < 150; i++) s = simStep(s, cmd({ my: 1, seq: i }));
+    expect(s.z).toBeLessThan(5.5); // вошёл внутрь
+  });
+
+  test('в костёр не встать', () => {
+    let s = at(9.5, 9.6);
+    for (let i = 0; i < 120; i++) s = simStep(s, cmd({ my: 1, seq: i }));
+    expect(s.z).toBeGreaterThan(8.7);
+  });
+
+  test('пол базы приподнят фундаментом', () => {
+    const outside = groundAt(5, 8);
+    const inside = groundAt(5, 3);
+    expect(inside).toBeGreaterThan(outside + 0.2);
+  });
+});
+
 describe('валидация команд', () => {
   test('корректная команда проходит', () => {
     expect(isValidCmd(cmd())).toBe(true);

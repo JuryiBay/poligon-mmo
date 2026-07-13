@@ -1,6 +1,6 @@
 // Симуляция движения игрока. Чистая функция: одинаково исполняется
 // на сервере (авторитарно) и на клиенте (предсказание + реконсиляция).
-import { terrainH, WORLD_RADIUS, MIN_FLOOR } from './world.js';
+import { terrainH, WORLD_RADIUS, MIN_FLOOR, resolveStatics, floorOverride } from './world.js';
 
 export const WALK_SPEED = 4.5;   // м/с
 export const RUN_SPEED = 7.0;    // м/с
@@ -34,7 +34,7 @@ export interface InputCmd {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export function groundAt(x: number, z: number): number {
-  return Math.max(terrainH(x, z), MIN_FLOOR);
+  return floorOverride(x, z, Math.max(terrainH(x, z), MIN_FLOOR));
 }
 
 /** Один шаг симуляции. Возвращает НОВОЕ состояние (вход не мутируется). */
@@ -57,6 +57,7 @@ export function simStep(s: PlayerState, c: InputCmd): PlayerState {
 
   const r = Math.hypot(nx, nz);
   if (r > WORLD_RADIUS) { nx *= WORLD_RADIUS / r; nz *= WORLD_RADIUS / r; }
+  ({ x: nx, z: nz } = resolveStatics(nx, nz));
 
   let vy = s.vy;
   let grounded = s.grounded;
