@@ -540,6 +540,68 @@ describe('Game', () => {
     expect(g.build.all.get(safe.s.id)!.hp).toBe(safeHp); // под ТС не тронут
   });
 
+  test('одежда: надевается, греет и защищает; с туш падают шкуры', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Модник', 0.5)!;
+    p.inv = { hat: 1, jacket: 1 };
+    expect(g.equip('a', 'hat')).toEqual(['hat']);
+    expect(g.equip('a', 'jacket')!.sort()).toEqual(['hat', 'jacket']);
+    expect(g.equip('a', 'boots')).toBeNull(); // сапог нет
+    // защита: 2 вещи = −16% урона
+    const v = g.addPlayer('v', 'Ж', 0.5)!;
+    v.inv = { hat: 1 };
+    g.equip('v', 'hat');
+    g.applyDamage(v, 100, 1000);
+    expect(v.hp).toBe(8); // 100 − 100×0.92 (одна вещь = −8% урона)
+    // пересчёт: свежий игрок
+    const w = g.addPlayer('w', 'Б', 0.5)!;
+    w.inv = { hat: 1, jacket: 1 };
+    g.equip('w', 'hat');
+    g.equip('w', 'jacket');
+    g.applyDamage(w, 50, 2000);
+    expect(w.hp).toBe(58); // 100 − 50×0.84
+    // тепло: одетый мёрзнет медленнее на севере
+    const cold1 = g.addPlayer('c1', 'Голый', 0.5)!;
+    const cold2 = g.addPlayer('c2', 'Одетый', 0.5)!;
+    cold2.inv = { hat: 1, jacket: 1, pants: 1, boots: 1 };
+    for (const it of ['hat', 'jacket', 'pants', 'boots']) g.equip('c2', it);
+    cold1.state = { ...cold1.state, z: -200 };
+    cold2.state = { ...cold2.state, z: -200 };
+    for (let i = 0; i < 10; i++) g.tickVitals(1, 1_000_000);
+    expect(cold2.vitals.cold).toBeLessThan(cold1.vitals.cold * 0.4);
+    // снять
+    expect(g.equip('a', 'hat')).toEqual(['jacket']);
+    // шкуры с туш
+    g.tickAnimals(0.03, 1000);
+    const an = g.snapshotAnimals()[0];
+    const hunter = g.addPlayer('h', 'Ох', 0.5)!;
+    hunter.state = { ...hunter.state, x: an.x, z: an.z + 1.5, y: an.y };
+    hunter.state = { ...hunter.state, yaw: Math.atan2(-(an.x - hunter.state.x), -(an.z - hunter.state.z)) };
+    let bag = null;
+    let t = 10_000;
+    for (let i = 0; i < 12 && !bag; i++) {
+      const r = g.melee('h', t);
+      if (r?.bag) bag = r.bag;
+      t += 600;
+    }
+    expect(bag).not.toBeNull();
+    expect(bag!.inv.hide).toBeGreaterThan(0);
+  });
+
+  test('спальник: после смерти респавн у своего спальника', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Соня', 0.5, 'ток-соня')!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 100, hide: 2 };
+    const placed = g.place('a', 'sleepbag', 10, 10, null, 1000);
+    expect(placed).not.toBeNull();
+    // умираем от урона
+    g.applyDamage(p, 200, 5000);
+    expect(p.hp).toBe(100);
+    // возродился у спальника (клетка 10,10 → мир ~20,20), а не на пляже (z≈440)
+    expect(Math.hypot(p.state.x - 20, p.state.z - 20)).toBeLessThan(4);
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

@@ -172,10 +172,39 @@
   <div id="hotkeys" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 118px);font-size:11px;color:var(--fog);background:rgba(11,15,13,.45);padding:4px 8px;line-height:1.7;">
     <b style="color:var(--paper)">B</b> стройка · <b style="color:var(--paper)">C</b> крафт · <b style="color:var(--paper)">G</b> бомба · <b style="color:var(--paper)">M</b> карта · <b style="color:var(--paper)">TAB</b> инвентарь · <b style="color:var(--paper)">E</b> взять/пить · <b style="color:var(--paper)">F</b> есть · <b style="color:var(--paper)">Enter</b> чат
   </div>
-  <div id="inv-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:6px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(300px,86vw);z-index:22;">
-    <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🎒 ИНВЕНТАРЬ <span style="float:right;color:var(--fog);font-size:11px;">[TAB]</span></div>
-    <div id="inv-list" style="display:flex;flex-direction:column;gap:4px;font-size:13px;"></div>
+  <div id="inv-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:10px;background:linear-gradient(160deg,#1c2620,#141b17);border:1px solid #35443a;box-shadow:0 30px 80px rgba(0,0,0,.6);padding:16px 18px;z-index:22;">
+    <div style="font-size:14px;letter-spacing:.12em;color:var(--rust);">🎒 РЮКЗАК <span style="float:right;color:var(--fog);font-size:11px;">[TAB] закрыть</span></div>
+    <div style="display:flex;gap:12px;">
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        <div style="font-size:10px;letter-spacing:.15em;color:var(--fog);">ЭКИПИРОВКА</div>
+        <div class="gslot" data-slot="head"><span class="gtag">ГОЛОВА</span></div>
+        <div class="gslot" data-slot="body"><span class="gtag">ТЕЛО</span></div>
+        <div class="gslot" data-slot="legs"><span class="gtag">НОГИ</span></div>
+        <div class="gslot" data-slot="feet"><span class="gtag">СТУПНИ</span></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        <div style="font-size:10px;letter-spacing:.15em;color:var(--fog);">РЮКЗАК</div>
+        <div id="inv-grid" style="display:grid;grid-template-columns:repeat(5,52px);gap:5px;"></div>
+      </div>
+    </div>
+    <div style="font-size:10px;color:var(--fog);border-top:1px dashed #35443a;padding-top:6px;">
+      клик по предмету: еда — съесть · одежда — надеть/снять · оружие — в руки<br>
+      одежда греет (−22% холода) и защищает (−8% урона) за каждую вещь
+    </div>
   </div>
+  <style>
+    .islot, .gslot {
+      width: 52px; height: 52px; position: relative; cursor: pointer;
+      background: rgba(11,15,13,.6); border: 1px solid #35443a;
+      display: grid; place-items: center; font-size: 22px;
+      pointer-events: auto; transition: border-color 120ms, background 120ms;
+    }
+    .islot:hover, .gslot:hover { border-color: var(--rust); background: rgba(224,98,45,.08); }
+    .islot .cnt { position: absolute; bottom: 1px; right: 4px; font-size: 10px; color: var(--paper); }
+    .islot.on, .gslot.filled { border-color: var(--rust); box-shadow: 0 0 0 1px var(--rust); }
+    .gslot .gtag { position: absolute; top: 2px; left: 3px; font-size: 7px; color: var(--fog); letter-spacing: .05em; }
+    .islot.empty, .gslot:not(.filled) { opacity: .55; cursor: default; }
+  </style>
   <div id="chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 14px);width:min(320px,70vw);font-size:12px;line-height:1.5;">
     <div id="chat-log" style="display:flex;flex-direction:column;gap:2px;margin-bottom:6px;"></div>
     <input id="chat-input" maxlength="120" placeholder="Enter — чат"
@@ -192,6 +221,7 @@
     <button class="piece" data-kind="door">🚪 Дверь<br><span>30 🪵</span></button>
     <button class="piece" data-kind="cupboard">🛡 Опорный<br><span>300 🪵</span></button>
     <button class="piece" data-kind="workbench">⚙ Верстак<br><span>100 🪵 50 🪨</span></button>
+    <button class="piece" data-kind="sleepbag">🛏 Спальник<br><span>40 🪵 2 🐾</span></button>
   </div>
   <div id="build-help" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 168px);transform:translateX(-50%);display:none;font-size:11px;color:var(--fog);background:rgba(11,15,13,.7);border:1px solid #35443a;padding:5px 12px;text-align:center;line-height:1.7;max-width:92vw;">
     <b style="color:#6fe07a">зелёные клетки</b> — куда встанет фундамент/потолок/станок · <b style="color:#ffd648">жёлтые рёбра</b> — куда встанет стена/проём/дверь<br>
@@ -209,6 +239,10 @@
     <button class="craft-item" data-recipe="bomb" style="pointer-events:auto;">💣 Сатчель-бомба — <span>200 🪵 150 🪨</span> · ⚙</button>
     <button class="craft-item" data-recipe="revolver" style="pointer-events:auto;">🔫 Револьвер — <span>100 🪵 250 🪨</span> · ⚙</button>
     <button class="craft-item" data-recipe="bullet" style="pointer-events:auto;">•• Патроны ×5 — <span>20 🪵 60 🪨</span> · ⚙</button>
+    <button class="craft-item" data-recipe="hat" style="pointer-events:auto;">🧢 Ушанка — <span>1 🐾 10 🪵</span> · греет</button>
+    <button class="craft-item" data-recipe="boots" style="pointer-events:auto;">🥾 Сапоги — <span>1 🐾 10 🪵</span></button>
+    <button class="craft-item" data-recipe="pants" style="pointer-events:auto;">👖 Штаны — <span>2 🐾 15 🪵</span> · ⚙</button>
+    <button class="craft-item" data-recipe="jacket" style="pointer-events:auto;">🧥 Ватник — <span>3 🐾 20 🪵</span> · ⚙</button>
     <div id="bench-note" style="font-size:11px;color:#c9503e;">⚙ — крафт у верстака (постройка, 100 🪵 50 🪨)</div>
     <button id="craft-close" style="pointer-events:auto;background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:8px;cursor:pointer;">ЗАКРЫТЬ</button>
   </div>
@@ -262,6 +296,7 @@
       <input type="range" id="sens" min="0.3" max="3" step="0.1">
     </label>
     <div class="row"><span>Инверсия Y</span><input type="checkbox" id="invy"></div>
+    <button id="btn-edit-layout" class="touch-only" style="pointer-events:auto;background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;padding:8px;cursor:pointer;">✥ РЕДАКТОР КНОПОК</button>
     <button id="set-close">ГОТОВО</button>
   </div>
 </div>

@@ -53,6 +53,7 @@ export type ClientMsg =
   | { t: 'shoot' }
   | { t: 'craft'; recipe: string }
   | { t: 'tool'; tool: string }
+  | { t: 'equip'; item: string }
   | { t: 'eat' }
   | { t: 'cook' }
   | { t: 'drink' }
@@ -80,6 +81,7 @@ export type ServerMsg =
   | { t: 'planted'; id: number; at: number }
   | { t: 'hp'; hp: number }
   | { t: 'vitals'; v: Vitals }
+  | { t: 'gear'; items: string[] }
   | { t: 'shot'; fx: number; fy: number; fz: number; tx: number; ty: number; tz: number }
   | { t: 'hitmark'; damage: number }
   | { t: 'death'; by: string }

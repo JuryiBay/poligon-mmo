@@ -112,6 +112,15 @@ export function buildStructureMesh(
     g.position.set(gx * CELL, y, gz * CELL);
     return g;
   }
+  if (kind === 'sleepbag') {
+    const cloth = mat ?? new THREE.MeshStandardMaterial({ color: '#7a3b35', flatShading: true, roughness: 1 });
+    const pad = box(0.8, 0.12, 1.7, cloth, 0, 0.06, 0, shadows);
+    g.add(pad);
+    const pillow = box(0.6, 0.16, 0.4, mat ?? new THREE.MeshStandardMaterial({ color: '#9a5b50', flatShading: true }), 0, 0.16, -0.55, shadows);
+    g.add(pillow);
+    g.position.set(gx * CELL, y, gz * CELL);
+    return g;
+  }
   if (kind === 'campfire') {
     const fire = makeCampfire(mat, mat === null);
     fire.position.set(gx * CELL, y, gz * CELL);

@@ -154,6 +154,9 @@ wss.on('connection', (ws) => {
       if (res) persist(token, res.inv);
     } else if (msg.t === 'tool' && joined) {
       game.setTool(id, msg.tool);
+    } else if (msg.t === 'equip' && joined) {
+      const items = game.equip(id, msg.item);
+      if (items) send(ws, { t: 'gear', items });
     } else if (msg.t === 'eat' && joined) {
       const res = game.eat(id, Date.now());
       if (res) {

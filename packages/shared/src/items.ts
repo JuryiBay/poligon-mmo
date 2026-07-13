@@ -1,5 +1,8 @@
 // Предметы, инвентарь, рецепты и характеристики оружия.
-export type ItemId = 'wood' | 'stone' | 'berries' | 'meat' | 'cookedmeat' | 'spear' | 'bow' | 'arrow' | 'bomb' | 'revolver' | 'bullet';
+export type ItemId =
+  | 'wood' | 'stone' | 'berries' | 'meat' | 'cookedmeat' | 'hide'
+  | 'spear' | 'bow' | 'arrow' | 'bomb' | 'revolver' | 'bullet'
+  | 'hat' | 'jacket' | 'pants' | 'boots';
 
 /** Инвентарь: количество по предметам. Отсутствие ключа = 0. */
 export type Inventory = Partial<Record<ItemId, number>>;
@@ -44,7 +47,19 @@ export const RECIPES: Record<string, Recipe> = {
   bomb: { cost: { wood: 200, stone: 150 }, out: 'bomb', n: 1, label: 'Сатчель-бомба', bench: true },
   revolver: { cost: { wood: 100, stone: 250 }, out: 'revolver', n: 1, label: 'Револьвер', bench: true },
   bullet: { cost: { wood: 20, stone: 60 }, out: 'bullet', n: 5, label: 'Патроны ×5', bench: true },
+  hat: { cost: { hide: 1, wood: 10 }, out: 'hat', n: 1, label: 'Ушанка' },
+  boots: { cost: { hide: 1, wood: 10 }, out: 'boots', n: 1, label: 'Сапоги' },
+  pants: { cost: { hide: 2, wood: 15 }, out: 'pants', n: 1, label: 'Штаны', bench: true },
+  jacket: { cost: { hide: 3, wood: 20 }, out: 'jacket', n: 1, label: 'Ватник', bench: true },
 };
+
+// ── одежда ───────────────────────────────────────
+export type GearSlot = 'head' | 'body' | 'legs' | 'feet';
+export const GEAR_SLOT_OF: Partial<Record<ItemId, GearSlot>> = {
+  hat: 'head', jacket: 'body', pants: 'legs', boots: 'feet',
+};
+export const GEAR_WARMTH = 0.22;      // каждый предмет −22% роста холода
+export const GEAR_PROTECTION = 0.08;  // каждый предмет −8% входящего урона
 
 // ── оружие ───────────────────────────────────────
 export type ToolId = 'axe' | 'spear' | 'bow' | 'revolver';
@@ -95,6 +110,8 @@ export const DEER_HP = 40;
 export const WOLF_HP = 60;
 export const DEER_MEAT = 5;
 export const WOLF_MEAT = 3;
+export const DEER_HIDE = 2;
+export const WOLF_HIDE = 3;
 export const DEER_FLEE_DIST = 14;
 export const WOLF_AGGRO_DIST = 16;
 export const WOLF_BITE_RANGE = 1.7;

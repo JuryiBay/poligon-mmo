@@ -11,7 +11,9 @@ import {
   HUNGER_PER_SEC, THIRST_PER_SEC, COLD_GAIN_NIGHT, COLD_GAIN_NORTH, COLD_DECAY,
   FIRE_WARM_RADIUS, COLD_DAMAGE_AT, STARVE_DPS, COLD_DPS,
   EAT_BERRIES_GAIN, EAT_MEAT_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH, groundAt,
-  ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_FLEE_DIST, WOLF_AGGRO_DIST,
+  ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_HIDE, WOLF_HIDE,
+  GEAR_SLOT_OF, GEAR_WARMTH, GEAR_PROTECTION,
+  DEER_FLEE_DIST, WOLF_AGGRO_DIST,
   WOLF_BITE_RANGE, WOLF_BITE_DMG, WOLF_BITE_COOLDOWN_MS, ANIMAL_RESPAWN_MS,
   BOMB_FUSE_MS, BOMB_DAMAGE, BOMB_SPLASH_DAMAGE, BOMB_SPLASH_RADIUS, BOMB_PLANT_RANGE,
   REVOLVER_DAMAGE, REVOLVER_MAX_DIST, REVOLVER_HIT_RADIUS, REVOLVER_COOLDOWN_MS,
@@ -19,7 +21,7 @@ import {
   DECAY_HP_PER_TICK,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
-  type AnimalKind, type NetAnimal,
+  type AnimalKind, type NetAnimal, type GearSlot,
 } from '@p7/shared';
 
 const MAX_PLAYERS = 40;
@@ -41,6 +43,7 @@ export interface GamePlayer {
   vitals: Vitals;
   vitalsDirty: boolean;
   tool: ToolId;
+  gear: Partial<Record<GearSlot, string>>;
   token?: string;
   lastHitAt: number;
   lastBuildAt: number;
@@ -139,6 +142,7 @@ export class Game {
       vitals: { hunger: 100, thirst: 100, cold: 0 },
       vitalsDirty: false,
       tool: 'axe',
+      gear: {},
       token,
       lastHitAt: 0,
       lastBuildAt: 0,
@@ -216,7 +220,8 @@ export class Game {
     const p = this.players.get(playerId);
     if (!p) return null;
     if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling'
-      && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard' && kind !== 'workbench') return null;
+      && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard' && kind !== 'workbench'
+      && kind !== 'sleepbag') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
@@ -251,7 +256,8 @@ export class Game {
 
   /** Нанести урон; при смерти — мешок с лутом и респавн. */
   applyDamage(victim: GamePlayer, damage: number, now: number): DamageOutcome {
-    victim.hp = Math.max(0, victim.hp - damage);
+    const gearN = Object.keys(victim.gear).length;
+    victim.hp = Math.max(0, victim.hp - damage * (1 - GEAR_PROTECTION * gearN));
     if (victim.hp > 0) {
       return { victimId: victim.id, victimName: victim.name, hp: victim.hp, died: false, bag: null, respawn: null };
     }
@@ -266,10 +272,15 @@ export class Game {
     }
     victim.inv = { wood: 0, stone: 0 };
     victim.tool = 'axe';
+    victim.gear = {};
     victim.vitals = { hunger: 100, thirst: 100, cold: 0 };
     victim.vitalsDirty = true;
-    const sp = findSpawn(Math.random());
-    victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: Math.atan2(sp.x, sp.z), pitch: 0, grounded: true };
+    // респавн: свой спальник, иначе южный берег
+    const bag2 = this.build.mySleepbag(tokenTag(victim.token));
+    const sp = bag2
+      ? { x: bag2.gx * 2 + 1.2, y: bag2.y + 0.1, z: bag2.gz * 2, yaw: Math.atan2(bag2.gx * 2, bag2.gz * 2) }
+      : (() => { const s2 = findSpawn(Math.random()); return { x: s2.x, y: s2.y, z: s2.z, yaw: Math.atan2(s2.x, s2.z) }; })();
+    victim.state = { x: sp.x, y: sp.y, z: sp.z, vy: 0, yaw: sp.yaw, pitch: 0, grounded: true };
     victim.hp = PLAYER_MAX_HP;
     victim.queue = [];
     victim.dtBudget = 0;
@@ -387,6 +398,21 @@ export class Game {
     return { inv: p.inv, label: r.label };
   }
 
+  /** Надеть/снять одежду (переключатель). */
+  equip(playerId: string, item: unknown): string[] | null {
+    const p = this.players.get(playerId);
+    if (!p || typeof item !== 'string') return null;
+    const slot = GEAR_SLOT_OF[item as keyof typeof GEAR_SLOT_OF];
+    if (!slot) return null;
+    if (p.gear[slot] === item) {
+      delete p.gear[slot]; // снять
+    } else {
+      if (invGet(p.inv, item as Parameters<typeof invGet>[1]) <= 0) return null;
+      p.gear[slot] = item;
+    }
+    return Object.values(p.gear) as string[];
+  }
+
   /** Смена инструмента в руках (нужно владеть предметом). */
   setTool(playerId: string, tool: unknown): boolean {
     const p = this.players.get(playerId);
@@ -459,9 +485,10 @@ export class Game {
 
       const nearFire = fires.some((f) =>
         Math.hypot(f.x - p.state.x, f.z - p.state.z) <= FIRE_WARM_RADIUS);
+      const warmth = 1 - GEAR_WARMTH * Object.keys(p.gear).length;
       let coldGain = 0;
-      if (p.state.z < NORTH_Z) coldGain += COLD_GAIN_NORTH;
-      if (night) coldGain += COLD_GAIN_NIGHT;
+      if (p.state.z < NORTH_Z) coldGain += COLD_GAIN_NORTH * warmth;
+      if (night) coldGain += COLD_GAIN_NIGHT * warmth;
       if (nearFire) coldGain = -COLD_DECAY * 1.6;
       else if (coldGain === 0) coldGain = -COLD_DECAY;
       const cold = Math.min(100, Math.max(0, v.cold + coldGain * step));
@@ -657,7 +684,10 @@ export class Game {
     if (a.hp > 0) return { name, died: false, bag: null };
     const bag: LootBag = {
       id: ++this.bagSeq, x: a.x, y: a.y, z: a.z,
-      inv: { meat: a.kind === 'deer' ? DEER_MEAT : WOLF_MEAT },
+      inv: {
+        meat: a.kind === 'deer' ? DEER_MEAT : WOLF_MEAT,
+        hide: a.kind === 'deer' ? DEER_HIDE : WOLF_HIDE,
+      },
     };
     this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
     this.animals.delete(id);

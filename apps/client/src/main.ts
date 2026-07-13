@@ -618,6 +618,11 @@ const net = new Net({
     vitals = v;
     updateVitalsHud();
   },
+  onGear(items) {
+    gear = items;
+    refreshInvPanel();
+    floatText(items.length ? '🧥 надето: ' + items.length : 'снято');
+  },
   onBoom(x, y, z) {
     sfx.boom();
     const flash = new THREE.PointLight('#ffcc88', 300, 40, 2);
@@ -735,7 +740,7 @@ window.addEventListener('keydown', (e) => {
   if (buildMode) {
     const map: Record<string, StructKind> = {
       Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling', Digit5: 'campfire',
-      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench',
+      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench', Digit9: 'sleepbag',
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {
@@ -816,39 +821,146 @@ document.getElementById('btn-bomb')!.addEventListener('click', () => {
   }
 });
 
+// драг-редактор тач-кнопок: перетащи как удобно, позиции сохраняются
+const EDITABLE_BTNS = ['btn-jump', 'btn-run', 'btn-atk', 'btn-chat', 'btn-eat', 'btn-bomb'];
+
+function applyBtnLayout(): void {
+  try {
+    const saved = JSON.parse(localStorage.getItem('p7.btnpos') ?? '{}') as Record<string, { l: number; t: number }>;
+    for (const [bid, pos] of Object.entries(saved)) {
+      const el = document.getElementById(bid);
+      if (!el) continue;
+      el.style.left = `${pos.l}px`;
+      el.style.top = `${pos.t}px`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+    }
+  } catch { /* повреждённые данные — умолчания */ }
+}
+applyBtnLayout();
+
+let layoutEditing = false;
+function startLayoutEditor(): void {
+  layoutEditing = true;
+  document.getElementById('settings')!.classList.remove('open');
+  toast('✥ Тащи кнопки пальцем.\nТапни по экрану (не по кнопке) — готово.');
+  const saved: Record<string, { l: number; t: number }> = JSON.parse(localStorage.getItem('p7.btnpos') ?? '{}');
+  const handlers: Array<() => void> = [];
+  for (const bid of EDITABLE_BTNS) {
+    const el = document.getElementById(bid);
+    if (!el) continue;
+    el.style.outline = '2px dashed #ffd648';
+    const onMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t) return;
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const l = Math.max(0, Math.min(window.innerWidth - w, t.clientX - w / 2));
+      const tp = Math.max(0, Math.min(window.innerHeight - h, t.clientY - h / 2));
+      el.style.left = `${l}px`;
+      el.style.top = `${tp}px`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      saved[bid] = { l, t: tp };
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onStart = (e: TouchEvent) => { e.preventDefault(); e.stopPropagation(); };
+    el.addEventListener('touchstart', onStart, { passive: false });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    handlers.push(() => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.style.outline = '';
+    });
+  }
+  const finish = (e: Event) => {
+    if ((e.target as HTMLElement).closest('.tbtn, .hslot')) return; // тап по кнопке — продолжаем
+    layoutEditing = false;
+    localStorage.setItem('p7.btnpos', JSON.stringify(saved));
+    handlers.forEach((h) => h());
+    document.removeEventListener('touchend', finish, true);
+    toastEl.style.display = 'none';
+    floatText('раскладка сохранена');
+  };
+  setTimeout(() => document.addEventListener('touchend', finish, true), 400);
+}
+document.getElementById('btn-edit-layout')?.addEventListener('click', startLayoutEditor);
+
 // панели: при открытии отпускаем захват мыши, чтобы можно было кликать
 function releaseCursor(): void {
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
+let gear: string[] = [];
+const ICONS: Record<string, string> = {
+  wood: '🪵', stone: '🪨', berries: '🫐', meat: '🍖', cookedmeat: '🍗', hide: '🐾',
+  spear: '🔱', bow: '🏹', arrow: '➶', bomb: '💣', revolver: '🔫', bullet: '••',
+  hat: '🧢', jacket: '🧥', pants: '👖', boots: '🥾',
+};
+const GEAR_ITEMS: Record<string, string> = { head: 'hat', body: 'jacket', legs: 'pants', feet: 'boots' };
+
 const ITEM_NAMES: Record<string, string> = {
   wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды', meat: '🍖 Мясо',
   spear: '🔱 Копьё', bow: '🏹 Лук', arrow: '➶ Стрелы', bomb: '💣 Сатчель',
   cookedmeat: '🍗 Жареное мясо', revolver: '🔫 Револьвер', bullet: '•• Патроны',
+  hide: '🐾 Шкура', hat: '🧢 Ушанка', jacket: '🧥 Ватник', pants: '👖 Штаны', boots: '🥾 Сапоги',
 };
 
+const FOOD_ITEMS = new Set(['cookedmeat', 'berries', 'meat']);
+const CLOTHES = new Set(['hat', 'jacket', 'pants', 'boots']);
+const TOOL_ITEMS = new Set(['spear', 'bow', 'revolver']);
+
 function refreshInvPanel(): void {
-  const list = document.getElementById('inv-list') as HTMLElement;
-  list.innerHTML = '';
+  const grid = document.getElementById('inv-grid') as HTMLElement;
+  grid.innerHTML = '';
   const entries = Object.entries(inv).filter(([, n]) => (n ?? 0) > 0);
-  if (entries.length === 0) {
-    const d = document.createElement('div');
-    d.style.color = 'var(--fog)';
-    d.textContent = 'Пусто. Иди руби лес!';
-    list.appendChild(d);
-    return;
+  const CELLS = 20;
+  for (let i = 0; i < CELLS; i++) {
+    const cell = document.createElement('div');
+    const entry = entries[i];
+    if (!entry) {
+      cell.className = 'islot empty';
+    } else {
+      const [id, n] = entry;
+      cell.className = 'islot' + (gear.includes(id) ? ' on' : '');
+      cell.title = ITEM_NAMES[id] ?? id;
+      cell.textContent = ICONS[id] ?? '❔';
+      const cnt = document.createElement('span');
+      cnt.className = 'cnt';
+      cnt.textContent = `×${n}`;
+      cell.appendChild(cnt);
+      cell.addEventListener('click', () => {
+        if (FOOD_ITEMS.has(id)) { net.sendEat(); sfx.loot(); }
+        else if (CLOTHES.has(id)) { net.sendEquip(id); sfx.hitWood(); }
+        else if (TOOL_ITEMS.has(id)) { selectTool(id as ToolId); sfx.tick(); }
+        else if (id === 'bomb') floatText('💣 жми G у чужой постройки');
+        else if (id === 'meat') floatText('🍳 жарь у костра (H)');
+      });
+    }
+    grid.appendChild(cell);
   }
-  for (const [id, n] of entries) {
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;justify-content:space-between;border-bottom:1px dashed #35443a;padding:3px 0;';
-    const name = document.createElement('span');
-    name.textContent = ITEM_NAMES[id] ?? id;
-    const count = document.createElement('b');
-    count.textContent = `×${n}`;
-    row.append(name, count);
-    list.appendChild(row);
-  }
+  // слоты экипировки
+  document.querySelectorAll('#inv-panel .gslot').forEach((el) => {
+    const slot = (el as HTMLElement).dataset.slot ?? '';
+    const item = GEAR_ITEMS[slot];
+    const worn = gear.includes(item);
+    el.classList.toggle('filled', worn);
+    let icon = el.querySelector('.gicon');
+    if (!icon) {
+      icon = document.createElement('span');
+      icon.className = 'gicon';
+      el.appendChild(icon);
+    }
+    icon.textContent = worn ? (ICONS[item] ?? '') : '';
+  });
 }
+document.querySelectorAll('#inv-panel .gslot').forEach((el) => {
+  el.addEventListener('click', () => {
+    const slot = (el as HTMLElement).dataset.slot ?? '';
+    const item = GEAR_ITEMS[slot];
+    if (gear.includes(item)) { net.sendEquip(item); sfx.hitWood(); }
+  });
+});
 
 function toggleInvPanel(): void {
   const panel = document.getElementById('inv-panel') as HTMLElement;
