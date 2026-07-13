@@ -242,10 +242,15 @@ function frame(): void {
     }
     kick *= Math.exp(-dt * 9);
 
-    // покачивание камеры при ходьбе
+    // покачивание камеры при ходьбе + разгон поля зрения на бегу
     const movingNow = (Math.abs(inp.mx) > 0.05 || Math.abs(inp.my) > 0.05) && selfState.grounded;
     if (movingNow) bobPhase += dt * (inp.run ? 13 : 9);
     const bob = movingNow ? Math.sin(bobPhase) * (inp.run ? 0.05 : 0.03) : 0;
+    const targetFov = movingNow && inp.run ? 82 : 75;
+    if (Math.abs(camera.fov - targetFov) > 0.1) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+      camera.updateProjectionMatrix();
+    }
 
     camera.position.set(selfState.x, selfState.y + EYE_HEIGHT + bob, selfState.z);
     camera.rotation.y = controller.yaw;

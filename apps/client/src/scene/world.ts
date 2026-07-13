@@ -44,6 +44,9 @@ export class World {
   private nodeVisuals = new Map<number, NodeVisual>();
   private anims: NodeAnim[] = [];
   private stars!: THREE.Points;
+  private sparks!: THREE.Points;
+  private sparkSeeds!: Float32Array;
+  private smoke: THREE.Mesh[] = [];
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private water: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
@@ -329,6 +332,31 @@ export class World {
     inner.position.y = 0.62; fire.add(inner);
     const light = new THREE.PointLight('#ff9a3d', 14, 22, 2);
     light.position.y = 1.1; fire.add(light);
+
+    // искры: летят вверх и гаснут
+    const sparkGeo = new THREE.BufferGeometry();
+    const sparkN = 40;
+    const sparkPos = new Float32Array(sparkN * 3);
+    this.sparkSeeds = new Float32Array(sparkN * 2);
+    for (let i = 0; i < sparkN; i++) {
+      this.sparkSeeds[i * 2] = Math.random() * Math.PI * 2;      // фаза
+      this.sparkSeeds[i * 2 + 1] = 0.5 + Math.random() * 0.9;    // скорость
+    }
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    this.sparks = new THREE.Points(sparkGeo,
+      new THREE.PointsMaterial({ color: '#ffb050', size: 0.09, transparent: true, opacity: 0.9 }));
+    this.sparks.position.y = 0.6;
+    fire.add(this.sparks);
+
+    // дым: три поднимающихся клуба
+    const smokeMat = new THREE.MeshBasicMaterial({ color: '#5a6058', transparent: true, opacity: 0.25, depthWrite: false });
+    for (let i = 0; i < 3; i++) {
+      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), smokeMat.clone());
+      puff.userData.phase = i / 3;
+      this.smoke.push(puff);
+      fire.add(puff);
+    }
+
     fire.position.set(9.5, terrainH(9.5, 7.5), 7.5);
     this.scene.add(fire);
 
@@ -378,6 +406,28 @@ export class World {
     this.stars.visible = this.starMat.opacity > 0.03;
     this.water.material.color.copy(this.DAY.water).lerp(this.NIGHT.water, k);
     this.water.position.y = 0.55 + Math.sin(t * 0.5) * 0.045; // прилив дышит
+
+    // искры костра — вверх по спирали, зацикленно
+    const sp = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < sp.count; i++) {
+      const phase = this.sparkSeeds[i * 2];
+      const speed = this.sparkSeeds[i * 2 + 1];
+      const life = ((t * speed + phase) % 1.6) / 1.6;
+      const rr = 0.12 + life * 0.25;
+      sp.setXYZ(i,
+        Math.cos(phase * 7 + t * 2 + life * 4) * rr,
+        life * 2.2,
+        Math.sin(phase * 7 + t * 2 + life * 4) * rr);
+    }
+    sp.needsUpdate = true;
+    // дым поднимается и рассеивается
+    for (const puff of this.smoke) {
+      const ph = puff.userData.phase as number;
+      const life = ((t * 0.25 + ph) % 1);
+      puff.position.set(Math.sin(t + ph * 9) * 0.15 * life, 0.9 + life * 3.2, 0);
+      puff.scale.setScalar(0.6 + life * 2.4);
+      (puff.material as THREE.MeshBasicMaterial).opacity = 0.22 * (1 - life);
+    }
 
     const flick = 1 + Math.sin(t * 11) * 0.12 + Math.sin(t * 23 + 1) * 0.08;
     this.fireLight.intensity = THREE.MathUtils.lerp(this.DAY.fire, this.NIGHT.fire, k) * flick;

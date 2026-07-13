@@ -40,7 +40,7 @@ function broadcast(msg: ServerMsg, exceptId?: string): void {
   }
 }
 
-const wss = new WebSocketServer({ server: app.server, path: '/ws' });
+const wss = new WebSocketServer({ server: app.server, path: '/ws', maxPayload: 16 * 1024 });
 
 wss.on('connection', (ws) => {
   const id = randomUUID();
