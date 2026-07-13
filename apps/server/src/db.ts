@@ -7,10 +7,12 @@ export class Db {
   private db: Database.Database;
   private upsertPlayer: Database.Statement;
   private insertStruct: Database.Statement;
+  private updateStructStmt: Database.Statement;
 
   constructor(path: string) {
     this.db = new Database(path);
     this.db.pragma('journal_mode = WAL');
+    this.db.pragma('synchronous = NORMAL'); // WAL+NORMAL: без fsync на каждый commit
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS players (
         token TEXT PRIMARY KEY,
@@ -43,6 +45,7 @@ export class Db {
     this.insertStruct = this.db.prepare(
       'INSERT OR IGNORE INTO structures (id, kind, gx, gz, et, y, hp, open, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
+    this.updateStructStmt = this.db.prepare('UPDATE structures SET hp = ?, open = ? WHERE id = ?');
   }
 
   savePlayer(token: string, inv: Inventory): void {
@@ -67,7 +70,16 @@ export class Db {
   }
 
   updateStructure(id: number, hp: number, open: boolean): void {
-    this.db.prepare('UPDATE structures SET hp = ?, open = ? WHERE id = ?').run(hp, open ? 1 : 0, id);
+    this.updateStructStmt.run(hp, open ? 1 : 0, id);
+  }
+
+  /** Пакетное обновление hp (decay) — одна транзакция вместо N fsync. */
+  updateStructuresBatch(rows: Array<{ id: number; hp: number; open: boolean }>): void {
+    if (rows.length === 0) return;
+    const tx = this.db.transaction((list: Array<{ id: number; hp: number; open: boolean }>) => {
+      for (const r of list) this.updateStructStmt.run(r.hp, r.open ? 1 : 0, r.id);
+    });
+    tx(rows);
   }
 
   saveChestStorage(id: number, inv: Inventory): void {

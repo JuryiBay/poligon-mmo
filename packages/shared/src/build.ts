@@ -1,6 +1,6 @@
 // Снап-стройка: сетка 2×2 м, детали щёлкают по ячейкам и рёбрам.
 // Один и тот же код валидирует постройку на сервере и рисует призрак на клиенте.
-import { terrainH, MIN_FLOOR, WORLD_RADIUS, STATIC_COLLIDERS, type Aabb } from './world.js';
+import { terrainH, MIN_FLOOR, WORLD_RADIUS, WATER_LEVEL, STATIC_COLLIDERS, type Aabb } from './world.js';
 import type { Cost } from './items.js';
 
 export const CELL = 2;                 // размер ячейки, м
@@ -321,12 +321,17 @@ export class BuildState {
       for (const c of STATIC_COLLIDERS) if (intersects(box, c)) return null;
       // поляна стартовой базы-ориентира — не застраивать
       if (intersects(box, { minX: 1.3, maxX: 8.7, minZ: -0.7, maxZ: 6.7 })) return null;
-      // пристройка: наследуем высоту соседа — пол дома всегда ровный
+      // не в воде: реальный рельеф под центром выше уровня воды
+      const groundHere = terrainH(x, z);
       const nb = this.neighborFoundation(gx, gz);
+      // пристройка: наследуем высоту соседа — пол дома всегда ровный
       if (nb) {
-        if (top - nb.y > 1.4) return null; // рельеф торчит выше пола
+        if (top - nb.y > 1.4) return null;        // рельеф торчит выше пола
+        if (nb.y - groundHere > 3) return null;   // не парящий мост высоко над землёй/водой
+        if (groundHere < WATER_LEVEL - 0.1) return null; // не над глубокой водой
         return nb.y;
       }
+      if (groundHere < WATER_LEVEL - 0.1) return null;   // одиночный — не в воде
       if (slope > MAX_SLOPE) return null;
       return top;
     }

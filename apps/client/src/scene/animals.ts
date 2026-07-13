@@ -1,6 +1,7 @@
 // Животные: low-poly олени и волки, плавная интерполяция к серверным позициям.
 import * as THREE from 'three';
 import type { NetAnimal } from '@p7/shared';
+import { disposeObject } from './dispose.js';
 
 interface AnimalView {
   group: THREE.Group;
@@ -125,6 +126,7 @@ export class Animals {
     for (const [id, v] of this.views) {
       if (!seen.has(id)) {
         this.scene.remove(v.group);
+        disposeObject(v.group);
         this.views.delete(id);
       }
     }

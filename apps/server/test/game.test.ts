@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   WALK_SPEED, RUN_SPEED, nodeMaxHp, NODE_RESPAWN_MS, HARVEST_COOLDOWN_MS,
-  invGet, findSpawn, groundAt as groundAtT,
+  invGet, findSpawn, terrainH, groundAt as groundAtT,
   type InputCmd,
 } from '@p7/shared';
 import { Game } from '../src/game.js';
@@ -780,6 +780,41 @@ describe('Game', () => {
     expect(caught).toBeGreaterThan(0);
     expect(g.fish('a', t)).not.toBeNull();
     expect(g.fish('a', t + 100)).toBeNull(); // кулдаун
+  });
+
+  test('антидюп: loadByToken отдаёт КОПИЮ, две сессии не делят объект', () => {
+    const g = new Game();
+    g.saveByToken('ток', { wood: 100 });
+    const a = g.addPlayer('a', 'A', 0.5, 'ток')!;
+    const b = g.addPlayer('b', 'B', 0.5, 'ток')!;
+    expect(a.inv).not.toBe(b.inv);          // разные объекты
+    a.inv = { ...a.inv, wood: 0 };          // A потратил
+    expect(invGet(b.inv, 'wood')).toBe(100); // B не затронут
+    // активная сессия находится по токену (для кика при повторном входе)
+    expect(g.activePlayerByToken('ток')).toBeDefined();
+  });
+
+  test('антигриф: фундамент не ставится в воде; стену не воткнуть сквозь игрока', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Строитель', 0.5, 'ток-с')!;
+    p.inv = { wood: 1000 };
+    // ищем клетку над глубокой водой (за берегом)
+    let waterGx = 0, waterGz = 0;
+    for (let r = 240; r < 260; r++) {
+      waterGx = r; waterGz = 0;
+      if (terrainH(waterGx * 2, waterGz * 2) < 0) break;
+    }
+    p.state = { ...p.state, x: waterGx * 2, z: waterGz * 2 };
+    expect(g.place('a', 'foundation', waterGx, waterGz, null, 1000)).toBeNull(); // в воде нельзя
+    // стена сквозь игрока
+    p.state = { ...p.state, x: 20, z: 20 };
+    const fnd = g.place('a', 'foundation', 10, 10, null, 2000)!;
+    const victim = g.addPlayer('v', 'Стоящий', 0.5, 'ток-в')!;
+    // ставим врага ровно на линию северного ребра (центр стены), на высоте фундамента
+    victim.state = { ...victim.state, x: 20, z: 19, y: fnd.s.y };
+    expect(g.place('a', 'wall', 10, 10, 'h', 3000)).toBeNull(); // сквозь игрока — отказ
+    victim.state = { ...victim.state, x: 60, z: 60 };
+    expect(g.place('a', 'wall', 10, 10, 'h', 3100)).not.toBeNull(); // отошёл — можно
   });
 
   test('инвентарь переживает релог по гостевому токену', () => {

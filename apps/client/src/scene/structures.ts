@@ -1,6 +1,7 @@
 // Отрисовка построек и призрака-чертежа. Геометрия одна и та же —
 // призрак просто получает полупрозрачный материал.
 import * as THREE from 'three';
+import { disposeObject } from './dispose.js';
 import { CELL, WALL_H, DOOR_HALF, type Structure, type StructKind, type EdgeType } from '@p7/shared';
 
 const woodMat = new THREE.MeshStandardMaterial({ color: '#8a6a42', flatShading: true, roughness: 0.9 });
@@ -193,16 +194,19 @@ export class StructureMeshes {
     this.scene.add(g);
   }
 
-  /** Дверь открылась/закрылась — перестраиваем её меш. */
+  /** Дверь открылась/закрылась — поворачиваем петлю (без пересборки меша). */
   setOpen(s: Structure): void {
-    this.remove(s.id);
-    this.add(s);
+    const g = this.meshes.get(s.id);
+    const hinge = g?.children[0] as THREE.Group | undefined;
+    if (hinge) hinge.rotation.y = s.open ? -1.75 : 0;
+    else { this.remove(s.id); this.add(s); }
   }
 
   remove(id: number): void {
     const g = this.meshes.get(id);
     if (g) {
       this.scene.remove(g);
+      disposeObject(g);
       this.meshes.delete(id);
       this.fires = this.fires.filter((f) => f !== g);
     }

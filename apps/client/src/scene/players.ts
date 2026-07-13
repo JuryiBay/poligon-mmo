@@ -1,6 +1,7 @@
 // Чужие игроки: low-poly аватар, походка, неймтег, интерполяция снапшотов.
 import * as THREE from 'three';
 import type { NetPlayer } from '@p7/shared';
+import { disposeObject } from './dispose.js';
 
 interface SnapPoint {
   t: number;
@@ -117,7 +118,7 @@ export class RemotePlayers {
 
   remove(id: string): void {
     const av = this.avatars.get(id);
-    if (av) { this.scene.remove(av.group); this.avatars.delete(id); }
+    if (av) { this.scene.remove(av.group); disposeObject(av.group); this.avatars.delete(id); }
   }
 
   onSnap(time: number, players: NetPlayer[], selfId: string): void {

@@ -128,7 +128,17 @@ export class Game {
 
   loadByToken(token: string | undefined): Inventory | null {
     if (!token) return null;
-    return this.tokenStore.get(token) ?? null;
+    const stored = this.tokenStore.get(token);
+    return stored ? { ...stored } : null; // копия — иначе две сессии делят один объект (дюп)
+  }
+
+  /** Активный игрок с таким токеном (для запрета двойного входа). */
+  activePlayerByToken(token: string | undefined): GamePlayer | undefined {
+    if (!token) return undefined;
+    for (const p of this.players.values()) {
+      if (p.token === token) return p;
+    }
+    return undefined;
   }
 
   addPlayer(id: string, name: string, spawnRand: number, token?: string, team?: string): GamePlayer | null {
@@ -249,6 +259,15 @@ export class Game {
     const myTag = p.tag;
     const claim = this.build.claimOwner(center.x, center.z);
     if (claim !== null && claim !== myTag) return null;
+
+    // стену/дверь/проём нельзя ставить сквозь игрока (иначе выталкивает внутрь базы)
+    if (kind === 'wall' || kind === 'doorway' || kind === 'door') {
+      for (const other of this.players.values()) {
+        if (other.id === playerId) continue;
+        if (Math.hypot(other.state.x - center.x, other.state.z - center.z) < 0.9
+          && Math.abs(other.state.y - y) < 2.5) return null;
+      }
+    }
 
     p.lastBuildAt = now;
     p.inv = applyCost(p.inv, cost);
@@ -760,6 +779,15 @@ export class Game {
     if ((st.ownerTag ?? '') !== p.tag) return null;
     const c = structureCenter(st.kind, st.gx, st.gz, st.et);
     if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > 3) return null;
+    const willClose = !!st.open;
+    // не захлопнуть дверь, если в проёме стоит чужой (иначе втолкнёт за дверь)
+    if (willClose) {
+      for (const other of this.players.values()) {
+        if (other.id === playerId || other.tag === p.tag) continue;
+        if (Math.hypot(other.state.x - c.x, other.state.z - c.z) < 0.8
+          && Math.abs(other.state.y - st.y) < 2.5) return null;
+      }
+    }
     this.build.setOpen(id, !st.open);
     return { id, open: !!st.open };
   }

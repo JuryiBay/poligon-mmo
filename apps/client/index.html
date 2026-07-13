@@ -112,6 +112,21 @@
   #settings input[type=range] { width: 100%; accent-color: var(--rust); }
   #settings .row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--paper); }
   #settings button { background: var(--rust); border: none; color: #0b0f0d; font: inherit; font-weight: 700; padding: 10px; cursor: pointer; }
+  #inv-panel, #top-panel, #craft-panel, #map-canvas, #chest-panel, #settings .panel { pointer-events: auto; }
+  #toolbar {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px);
+    right: calc(env(safe-area-inset-right, 0px) + 6px);
+    left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end;
+    gap: 5px; max-width: 70vw; pointer-events: none; z-index: 12;
+  }
+  #toolbar button {
+    pointer-events: auto; position: static !important;
+    top: auto !important; right: auto !important; left: auto !important; bottom: auto !important;
+    height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid #35443a;
+    background: rgba(11,15,13,.72); color: var(--paper); font: inherit; font-size: 12px;
+    margin: 0 !important; outline: none !important; cursor: pointer;
+  }
+  body.touch #toolbar button { height: 40px; font-size: 13px; }
   #toast {
     position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%);
     background: rgba(11,15,13,.85); border: 1px solid var(--rust); color: var(--paper);

@@ -124,6 +124,15 @@ wss.on('connection', (ws) => {
       }
       token = typeof msg.token === 'string' && msg.token.length <= 64 ? msg.token : undefined;
       const team = typeof msg.team === 'string' ? msg.team.slice(0, 24) : undefined;
+      // запрет двойного входа под одним токеном (антидюп): выкидываем старую сессию
+      const existing = game.activePlayerByToken(token);
+      if (existing) {
+        const oldWs = sockets.get(existing.id);
+        if (oldWs) { send(oldWs, { t: 'error', message: 'Вход с другого устройства' }); oldWs.close(); }
+        game.removePlayer(existing.id);
+        sockets.delete(existing.id);
+        broadcast({ t: 'left', id: existing.id });
+      }
       const player = game.addPlayer(id, sanitizeName(msg.name), Math.random(), token, team);
       if (!player) {
         send(ws, { t: 'error', message: 'Сервер полон' });
@@ -371,7 +380,7 @@ setInterval(() => {
       broadcast({ t: 'structGone', id: id2 });
       if (db) db.deleteStructure(id2);
     }
-    if (db) for (const st of d.changed) db.updateStructure(st.id, st.hp, !!st.open);
+    if (db) db.updateStructuresBatch(d.changed.map((st) => ({ id: st.id, hp: st.hp, open: !!st.open })));
   }
 
   // выживание: голод/жажда/холод, возможна смерть от среды
@@ -404,9 +413,13 @@ setInterval(() => {
     const players = game.snapshotPlayers();
     const animals = game.snapshotAnimals();
     const time = Date.now();
+    // тяжёлый payload (игроки+звери) сериализуем ОДИН раз, per-player last вклеиваем строкой
+    const shared = JSON.stringify({ t: 'snap', time, players, animals });
+    const tail = shared.slice('{"t":"snap",'.length); // "time":...,"players":...,"animals":...}
     for (const [pid, ws] of sockets) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
       const p = game.players.get(pid);
-      send(ws, { t: 'snap', time, last: p?.lastSeq ?? 0, players, animals });
+      ws.send(`{"t":"snap","last":${p?.lastSeq ?? 0},${tail}`);
     }
   }
 }, 1000 / TICK_RATE);

@@ -13,9 +13,21 @@ import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Animals } from './scene/animals.js';
+import { disposeObject } from './scene/dispose.js';
 import { Controller } from './input.js';
 import { Net } from './net.js';
 import { initAudio, sfx } from './sound.js';
+
+// единый адаптивный тулбар: собираем разбросанные кнопки в flex-ряд (иначе на телефоне уезжали за край)
+(() => {
+  const bar = document.createElement('div');
+  bar.id = 'toolbar';
+  document.getElementById('hud')!.appendChild(bar);
+  for (const bid of ['btn-top', 'btn-inv', 'btn-map', 'btn-craft', 'btn-build', 'btn-set']) {
+    const b = document.getElementById(bid);
+    if (b) bar.appendChild(b);
+  }
+})();
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const infoEl = document.getElementById('info') as HTMLElement;
@@ -185,7 +197,7 @@ function addBag(bag: LootBag): void {
 
 function removeBag(id: number): void {
   const g = bagMeshes.get(id);
-  if (g) world.scene.remove(g);
+  if (g) { world.scene.remove(g); disposeObject(g); }
   bagMeshes.delete(id);
   bagData.delete(id);
 }
@@ -956,6 +968,7 @@ function toggleMap(): void {
   }
 }
 document.getElementById('btn-map')!.addEventListener('click', toggleMap);
+(document.getElementById('map-canvas') as HTMLElement).addEventListener('click', () => { if (mapOpen) toggleMap(); });
 document.getElementById('btn-top')?.addEventListener('click', () => net.sendTop());
 document.getElementById('top-close')?.addEventListener('click', () => {
   (document.getElementById('top-panel') as HTMLElement).style.display = 'none';
@@ -1516,6 +1529,8 @@ function frame(): void {
     (tr.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, 0.9 - tr.t * 2.2);
     if (tr.t > 0.45) {
       world.scene.remove(tr.line);
+      tr.line.geometry.dispose();
+      (tr.line.material as THREE.Material).dispose();
       tracers.splice(i, 1);
     }
   }
