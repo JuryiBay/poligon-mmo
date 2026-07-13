@@ -234,6 +234,7 @@ function toast(msg: string): void {
 }
 
 function updateResHud(): void {
+  checkResourceTips();
   (document.getElementById('res-wood') as HTMLElement).textContent = String(invGet(inv, 'wood'));
   (document.getElementById('res-stone') as HTMLElement).textContent = String(invGet(inv, 'stone'));
   (document.getElementById('arrow-n') as HTMLElement).textContent = String(invGet(inv, 'arrow'));
@@ -249,11 +250,31 @@ function updateResHud(): void {
   const invPanel = document.getElementById('inv-panel') as HTMLElement;
   if (invPanel.style.display === 'flex') refreshInvPanel();
   const benchOk = selfState ? buildState.benchNear(selfState.x, selfState.z) : false;
+  const have = document.getElementById('craft-have');
+  if (have) have.textContent = `у тебя: 🪵${invGet(inv, 'wood')} 🪨${invGet(inv, 'stone')} 🐾${invGet(inv, 'hide')}`;
   document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
     const r = (el as HTMLElement).dataset.recipe ?? '';
     const recipe = RECIPES[r];
-    const ok = !!recipe && hasCost(inv, recipe.cost) && (!recipe.bench || benchOk);
+    if (!recipe) return;
+    const ok = hasCost(inv, recipe.cost) && (!recipe.bench || benchOk);
     el.classList.toggle('can', ok);
+    let lack = el.querySelector('.lack') as HTMLElement | null;
+    if (!lack) {
+      lack = document.createElement('span');
+      lack.className = 'lack';
+      lack.style.cssText = 'display:block;font-size:10px;color:#c9503e;';
+      el.appendChild(lack);
+    }
+    if (ok) { lack.textContent = ''; }
+    else if (recipe.bench && !benchOk) { lack.textContent = '⚙ подойди к верстаку'; }
+    else {
+      const parts: string[] = [];
+      for (const [it, n] of Object.entries(recipe.cost)) {
+        const missing = (n ?? 0) - invGet(inv, it as keyof typeof inv);
+        if (missing > 0) parts.push(`${ICONS[it] ?? it} ещё ${missing}`);
+      }
+      lack.textContent = parts.length ? 'не хватает: ' + parts.join(' · ') : '';
+    }
   });
   const benchNote = document.getElementById('bench-note');
   if (benchNote) benchNote.style.display = benchOk ? 'none' : 'block';
@@ -617,6 +638,9 @@ const net = new Net({
   onVitals(v) {
     vitals = v;
     updateVitalsHud();
+    if (v.hunger < 50) tipOnce('hunger', '🍖 <b>Голод!</b> Жми <b>F</b> — съесть еду. Ягоды на кустах, мясо — с оленей.');
+    if (v.thirst < 50) tipOnce('thirst', '💧 <b>Жажда!</b> Подойди к воде у берега и жми <b>E</b>.');
+    if (v.cold > 40) tipOnce('cold', '❄ <b>Замерзаешь!</b> Грейся у костра, уходи из снегов или надень одежду из шкур.');
   },
   onGear(items) {
     gear = items;
@@ -657,7 +681,13 @@ const net = new Net({
   onInv(newInv, gained) {
     inv = newInv;
     updateResHud();
-    if (gained) floatText(`+${gained.amount} ${gained.res === 'wood' ? '🪵' : '🪨'}`);
+    if (gained) {
+      const ico = ICONS[gained.res] ?? '';
+      floatText(`+${gained.amount} ${ico}`);
+    } else if (pendingCraft && performance.now() - pendingCraft.at < 2000) {
+      floatText(`✓ ${pendingCraft.label} — в рюкзаке`);
+      pendingCraft = null;
+    }
   },
   onNodeDep(id) {
     depleted.add(id);
@@ -892,12 +922,76 @@ function releaseCursor(): void {
 }
 
 let gear: string[] = [];
+let pendingCraft: { label: string; at: number } | null = null;
 const ICONS: Record<string, string> = {
   wood: '🪵', stone: '🪨', berries: '🫐', meat: '🍖', cookedmeat: '🍗', hide: '🐾',
   spear: '🔱', bow: '🏹', arrow: '➶', bomb: '💣', revolver: '🔫', bullet: '••',
   hat: '🧢', jacket: '🧥', pants: '👖', boots: '🥾',
 };
 const GEAR_ITEMS: Record<string, string> = { head: 'hat', body: 'jacket', legs: 'pants', feet: 'boots' };
+
+const ITEM_DESC: Record<string, string> = {
+  wood: 'Главный стройматериал. Руби сосны топором. B — стройка, C — крафт.',
+  stone: 'Для копья, костра, верстака, патронов. Бей серые валуны.',
+  berries: 'Еда +20 голода. F — съесть. Растут на кустах с красными ягодами.',
+  meat: 'Сырое мясо +15. Лучше пожарь у костра (H) — станет +50.',
+  cookedmeat: 'Жареное мясо +50 — лучшая еда. F — съесть.',
+  hide: 'Шкура зверя. Сшей одежду в крафте (C): греет и защищает.',
+  spear: 'Копьё: урон 40, бьёт дальше топора. Клавиша 2 или клик — в руки.',
+  bow: 'Лук: дальний бой, нужны стрелы. Клавиша 3.',
+  arrow: 'Стрелы для лука. Тратятся при выстреле.',
+  revolver: 'Револьвер: урон 55, дальность 60 м. Клавиша 4.',
+  bullet: 'Патроны для револьвера.',
+  bomb: 'Сатчель-бомба: наведись на чужую постройку и жми G. 5 сек — взрыв.',
+  hat: 'Ушанка: −22% холода, −8% урона. Клик — надеть.',
+  jacket: 'Ватник: −22% холода, −8% урона. Клик — надеть.',
+  pants: 'Штаны: −22% холода, −8% урона. Клик — надеть.',
+  boots: 'Сапоги: −22% холода, −8% урона. Клик — надеть.',
+};
+
+// ── всплывающий тултип (ПК: наведение; тач: описание флоатером по тапу) ──
+const tooltipEl = () => document.getElementById('tooltip') as HTMLElement;
+document.addEventListener('mouseover', (e) => {
+  const t = (e.target as HTMLElement).closest('[data-tip]') as HTMLElement | null;
+  const tip = tooltipEl();
+  if (!t) { tip.style.display = 'none'; return; }
+  tip.textContent = t.dataset.tip ?? '';
+  tip.style.display = 'block';
+});
+document.addEventListener('mousemove', (e) => {
+  const tip = tooltipEl();
+  if (tip.style.display !== 'block') return;
+  const x = Math.min(e.clientX + 14, window.innerWidth - 260);
+  const y = Math.min(e.clientY + 16, window.innerHeight - 90);
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+});
+document.addEventListener('mouseout', (e) => {
+  if ((e.target as HTMLElement).closest('[data-tip]')) tooltipEl().style.display = 'none';
+});
+
+// ── обучающие баннеры: показываются один раз ──
+const shownTips = new Set<string>(JSON.parse(localStorage.getItem('p7.tips') ?? '[]') as string[]);
+let tipTimer: ReturnType<typeof setTimeout> | null = null;
+function tipOnce(key: string, text: string): void {
+  if (shownTips.has(key)) return;
+  shownTips.add(key);
+  localStorage.setItem('p7.tips', JSON.stringify([...shownTips]));
+  const b = document.getElementById('tip-banner') as HTMLElement;
+  b.innerHTML = text;
+  b.style.display = 'block';
+  if (tipTimer) clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => { b.style.display = 'none'; }, 7000);
+}
+
+function checkResourceTips(): void {
+  if (invGet(inv, 'wood') > 0) tipOnce('wood', '🪵 <b>Первое дерево!</b> Жми <b>B</b> — стройка (фундамент → стены → дверь), <b>C</b> — крафт копья.');
+  if (invGet(inv, 'stone') > 0) tipOnce('stone', '🪨 <b>Камень!</b> Нужен для копья, костра и верстака. Смотри крафт — <b>C</b>.');
+  if (invGet(inv, 'hide') > 0) tipOnce('hide', '🐾 <b>Шкура!</b> Открой крафт (<b>C</b>) и сшей одежду — греет ночью и защищает в бою.');
+  if (invGet(inv, 'meat') > 0) tipOnce('meat', '🍖 <b>Мясо!</b> Построй костёр (B → 5) и пожарь (<b>H</b>) — жареное в 3 раза сытнее.');
+  if (invGet(inv, 'bomb') > 0) tipOnce('bomb', '💣 <b>Сатчель готов!</b> Наведись на чужую стену или дверь и жми <b>G</b>. 5 секунд — взрыв.');
+  if (invGet(inv, 'bow') > 0 || invGet(inv, 'revolver') > 0) tipOnce('weapon', '🏹 <b>Оружие дальнего боя!</b> Возьми в руки (клавиши 3/4 или клик в рюкзаке) и не забудь боеприпасы.');
+}
 
 const ITEM_NAMES: Record<string, string> = {
   wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды', meat: '🍖 Мясо',
@@ -923,7 +1017,7 @@ function refreshInvPanel(): void {
     } else {
       const [id, n] = entry;
       cell.className = 'islot' + (gear.includes(id) ? ' on' : '');
-      cell.title = ITEM_NAMES[id] ?? id;
+      cell.dataset.tip = `${ITEM_NAMES[id] ?? id}. ${ITEM_DESC[id] ?? ''}`;
       cell.textContent = ICONS[id] ?? '❔';
       const cnt = document.createElement('span');
       cnt.className = 'cnt';
@@ -933,8 +1027,7 @@ function refreshInvPanel(): void {
         if (FOOD_ITEMS.has(id)) { net.sendEat(); sfx.loot(); }
         else if (CLOTHES.has(id)) { net.sendEquip(id); sfx.hitWood(); }
         else if (TOOL_ITEMS.has(id)) { selectTool(id as ToolId); sfx.tick(); }
-        else if (id === 'bomb') floatText('💣 жми G у чужой постройки');
-        else if (id === 'meat') floatText('🍳 жарь у костра (H)');
+        else floatText(ITEM_DESC[id] ?? (ITEM_NAMES[id] ?? id));
       });
     }
     grid.appendChild(cell);
@@ -1000,6 +1093,8 @@ document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
     const r = (el as HTMLElement).dataset.recipe;
     if (!r) return;
     if (el.classList.contains('can')) {
+      const rec = RECIPES[r];
+      pendingCraft = { label: rec ? rec.label : r, at: performance.now() };
       net.sendCraft(r);
       sfx.hitWood();
       return;

@@ -213,15 +213,15 @@
   <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 180px);width:46px;height:46px;">💬</button>
   <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐 СТРОЙКА [B]</button>
   <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);transform:translateX(-50%);gap:6px;">
-    <button class="piece" data-kind="foundation" style="pointer-events:auto;">⬛ Фундамент<br><span>100 🪵</span></button>
-    <button class="piece" data-kind="wall">🧱 Стена<br><span>50 🪵</span></button>
-    <button class="piece" data-kind="doorway">🚪 Проём<br><span>50 🪵</span></button>
-    <button class="piece" data-kind="ceiling">⬜ Потолок<br><span>50 🪵</span></button>
-    <button class="piece" data-kind="campfire">🔥 Костёр<br><span>100 🪵 20 🪨</span></button>
-    <button class="piece" data-kind="door">🚪 Дверь<br><span>30 🪵</span></button>
-    <button class="piece" data-kind="cupboard">🛡 Опорный<br><span>300 🪵</span></button>
-    <button class="piece" data-kind="workbench">⚙ Верстак<br><span>100 🪵 50 🪨</span></button>
-    <button class="piece" data-kind="sleepbag">🛏 Спальник<br><span>40 🪵 2 🐾</span></button>
+    <button class="piece" data-kind="foundation" data-tip="Основа дома. Ставится на землю (зелёные клетки). Пристройки сами выравниваются по высоте.">⬛ Фундамент<br><span>100 🪵</span></button>
+    <button class="piece" data-kind="wall" data-tip="Ставится на КРАЙ фундамента — целься в жёлтые рёбра.">🧱 Стена<br><span>50 🪵</span></button>
+    <button class="piece" data-kind="doorway" data-tip="Стена с проходом. Потом вставь в неё дверь.">🚪 Проём<br><span>50 🪵</span></button>
+    <button class="piece" data-kind="ceiling" data-tip="Крыша. Нужен фундамент и минимум 2 стены на клетке.">⬜ Потолок<br><span>50 🪵</span></button>
+    <button class="piece" data-kind="campfire" data-tip="Тепло (не замёрзнешь), свет ночью и жарка мяса (H).">🔥 Костёр<br><span>100 🪵 20 🪨</span></button>
+    <button class="piece" data-kind="door" data-tip="Ставится в дверной проём. Открывает только хозяин (E).">🚪 Дверь<br><span>30 🪵</span></button>
+    <button class="piece" data-kind="cupboard" data-tip="Опорный пункт: в 16 м чужие не строят, постройки не гниют. Главная цель рейда!">🛡 Опорный<br><span>300 🪵</span></button>
+    <button class="piece" data-kind="workbench" data-tip="Открывает крафт: лук, стрелы, бомба, ватник, штаны. Работает в 4 м.">⚙ Верстак<br><span>100 🪵 50 🪨</span></button>
+    <button class="piece" data-kind="sleepbag" data-tip="Точка возрождения. Умер — очнёшься тут, а не на пляже.">🛏 Спальник<br><span>40 🪵 2 🐾</span></button>
   </div>
   <div id="build-help" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 168px);transform:translateX(-50%);display:none;font-size:11px;color:var(--fog);background:rgba(11,15,13,.7);border:1px solid #35443a;padding:5px 12px;text-align:center;line-height:1.7;max-width:92vw;">
     <b style="color:#6fe07a">зелёные клетки</b> — куда встанет фундамент/потолок/станок · <b style="color:#ffd648">жёлтые рёбра</b> — куда встанет стена/проём/дверь<br>
@@ -232,7 +232,7 @@
   <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺 КАРТА [M]</button>
   <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨 КРАФТ [C]</button>
   <div id="craft-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);">
-    <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🔨 КРАФТ</div>
+    <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🔨 КРАФТ <span id="craft-have" style="float:right;color:var(--fog);font-size:11px;"></span></div>
     <button class="craft-item" data-recipe="spear" style="pointer-events:auto;">🔱 Копьё — <span>80 🪵 10 🪨</span> · урон 40</button>
     <button class="craft-item" data-recipe="bow" style="pointer-events:auto;">🏹 Лук — <span>200 🪵</span> · ⚙</button>
     <button class="craft-item" data-recipe="arrow" style="pointer-events:auto;">➶ Стрелы ×5 — <span>25 🪵 10 🪨</span> · ⚙</button>
@@ -301,6 +301,8 @@
   </div>
 </div>
 
+<div id="tooltip" style="position:fixed;display:none;z-index:60;max-width:240px;background:#141b17;border:1px solid var(--rust);color:var(--paper);font-size:11px;line-height:1.5;padding:7px 10px;pointer-events:none;box-shadow:0 8px 30px rgba(0,0,0,.5);"></div>
+<div id="tip-banner" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 54px);left:50%;transform:translateX(-50%);display:none;z-index:55;max-width:min(430px,92vw);background:rgba(11,15,13,.92);border:1px solid var(--rust);border-left:4px solid var(--rust);color:var(--paper);font-size:13px;line-height:1.55;padding:10px 14px;box-shadow:0 10px 40px rgba(0,0,0,.6);"></div>
 <div id="toast"></div>
 
 <script type="module" src="/src/main.ts"></script>
