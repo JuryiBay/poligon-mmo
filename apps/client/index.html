@@ -126,6 +126,12 @@
   <div class="info" id="info">ПОЛИГОН‑7 · подключение…</div>
   <div id="res"><span>🪵 <b id="res-wood">0</b></span><span>🪨 <b id="res-stone">0</b></span></div>
   <div id="hint" style="position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:13px;color:var(--paper);background:rgba(11,15,13,.6);padding:4px 10px;border:1px solid #35443a;display:none;"></div>
+  <div id="chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom,0px)+14px);width:min(320px,70vw);font-size:12px;line-height:1.5;">
+    <div id="chat-log" style="display:flex;flex-direction:column;gap:2px;margin-bottom:6px;"></div>
+    <input id="chat-input" maxlength="120" placeholder="Enter — чат"
+      style="display:none;pointer-events:auto;width:100%;background:rgba(11,15,13,.8);border:1px solid #35443a;color:var(--paper);font:inherit;padding:6px 8px;">
+  </div>
+  <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom,0px)+180px);width:46px;height:46px;">💬</button>
   <div id="joy" class="touch-only"><div class="thumb"></div></div>
   <button id="btn-jump" class="tbtn touch-only">ПРЫЖОК</button>
   <button id="btn-run" class="tbtn touch-only">БЕГ</button>

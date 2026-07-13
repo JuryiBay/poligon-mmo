@@ -12,6 +12,7 @@ export interface NetEvents {
   onInv(inv: Inventory, gained?: { res: string; amount: number }): void;
   onNodeDep(id: number): void;
   onNodeUp(id: number): void;
+  onChat(from: string, text: string): void;
   onError(message: string): void;
   onClose(): void;
 }
@@ -23,11 +24,11 @@ export class Net {
 
   constructor(private events: NetEvents) {}
 
-  connect(name: string): void {
+  connect(name: string, token?: string): void {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws.onopen = () => {
-      this.send({ t: 'join', v: PROTOCOL_VERSION, name });
+      this.send({ t: 'join', v: PROTOCOL_VERSION, name, token });
       this.pingLoop();
     };
     this.ws.onmessage = (ev) => {
@@ -44,6 +45,7 @@ export class Net {
         case 'inv': this.events.onInv(msg.inv, msg.gained); break;
         case 'nodeDep': this.events.onNodeDep(msg.id); break;
         case 'nodeUp': this.events.onNodeUp(msg.id); break;
+        case 'chat': this.events.onChat(msg.from, msg.text); break;
         case 'pong': {
           this.ping = Date.now() - msg.ts;
           this.timeOffset = msg.time + this.ping / 2 - Date.now();
@@ -68,6 +70,10 @@ export class Net {
 
   sendHit(nodeId: number): void {
     this.send({ t: 'hit', nodeId });
+  }
+
+  sendChat(text: string): void {
+    this.send({ t: 'chat', text });
   }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */

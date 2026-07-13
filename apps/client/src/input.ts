@@ -61,11 +61,17 @@ export class Controller {
   }
 
   private initKeyboardMouse(): void {
+    const isTyping = (e: KeyboardEvent) =>
+      e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     window.addEventListener('keydown', (e) => {
+      if (isTyping(e)) return; // печатаем в чат — персонаж стоит
       if (e.code === 'Space') { this.jumpLatch = true; e.preventDefault(); }
       this.keys.add(e.code);
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      if (isTyping(e)) return;
+      this.keys.delete(e.code);
+    });
     window.addEventListener('blur', () => this.keys.clear());
 
     this.canvas.addEventListener('click', () => {

@@ -153,8 +153,51 @@ const net = new Net({
     depleted.delete(id);
     world.respawnNode(id);
   },
+  onChat(from, text) {
+    const log = document.getElementById('chat-log') as HTMLElement;
+    const line = document.createElement('div');
+    line.style.cssText = 'background:rgba(11,15,13,.55);padding:2px 8px;border-left:2px solid #e0622d;text-shadow:0 1px 3px #000;';
+    const b = document.createElement('b');
+    b.textContent = from;
+    b.style.color = '#d8c93a';
+    line.append(b, `: ${text}`);
+    log.appendChild(line);
+    while (log.children.length > 6) log.firstChild?.remove();
+    setTimeout(() => { line.style.transition = 'opacity 1s'; line.style.opacity = '0'; }, 9000);
+    setTimeout(() => line.remove(), 10500);
+  },
   onError(message) { toast(`⚠ ${message}`); },
   onClose() { if (joined) toast('Связь с полигоном потеряна.\nОбнови страницу.'); },
+});
+
+// чат: Enter — открыть/отправить, Esc — закрыть, 💬 — на таче
+const chatInput = document.getElementById('chat-input') as HTMLInputElement;
+function openChat(): void {
+  chatInput.style.display = 'block';
+  chatInput.focus();
+}
+function closeChat(send: boolean): void {
+  const text = chatInput.value.trim();
+  chatInput.value = '';
+  chatInput.style.display = 'none';
+  chatInput.blur();
+  if (send && text) net.sendChat(text);
+}
+window.addEventListener('keydown', (e) => {
+  if (!joined) return;
+  if (e.key === 'Enter' && document.activeElement !== chatInput) {
+    e.preventDefault();
+    openChat();
+  }
+});
+chatInput.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') closeChat(true);
+  if (e.key === 'Escape') closeChat(false);
+});
+document.getElementById('btn-chat')!.addEventListener('click', () => {
+  if (chatInput.style.display === 'block') closeChat(true);
+  else openChat();
 });
 
 // Telegram Mini App: разворачиваемся и подставляем имя из аккаунта
@@ -174,11 +217,18 @@ nameEl.value = localStorage.getItem('p7.name')
   ?? tg?.initDataUnsafe?.user?.username
   ?? tg?.initDataUnsafe?.user?.first_name
   ?? '';
+// постоянный гостевой токен: инвентарь переживает перезаход
+let guestToken = localStorage.getItem('p7.token');
+if (!guestToken) {
+  guestToken = crypto.randomUUID();
+  localStorage.setItem('p7.token', guestToken);
+}
+
 document.getElementById('play')!.addEventListener('click', () => {
   const name = nameEl.value.trim() || `Гражданин-${Math.floor(Math.random() * 900 + 100)}`;
   localStorage.setItem('p7.name', name);
   initAudio();
-  net.connect(name);
+  net.connect(name, guestToken ?? undefined);
 });
 nameEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') (document.getElementById('play') as HTMLButtonElement).click();

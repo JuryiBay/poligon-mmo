@@ -152,6 +152,22 @@ describe('Game', () => {
     expect(g.hit('нет-такого', 0, 1000)).toBeNull();
   });
 
+  test('инвентарь переживает релог по гостевому токену', () => {
+    const g = new Game();
+    const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;
+    const node = g.placements[0];
+    p1.state = { ...p1.state, x: node.x + 1, z: node.z + 1 };
+    const r = g.hit('a', 0, 10_000)!;
+    g.saveByToken('токен-1', r.inv);
+    g.removePlayer('a');
+    // перезаход с тем же токеном — ресурсы на месте
+    const p2 = g.addPlayer('b', 'Т', 0.5, 'токен-1')!;
+    expect(p2.inv).toEqual(r.inv);
+    // другой токен — чистый инвентарь
+    const p3 = g.addPlayer('c', 'Ч', 0.5, 'токен-2')!;
+    expect(p3.inv).toEqual({ wood: 0, stone: 0 });
+  });
+
   test('скорость ходьбы за секунду близка к WALK_SPEED', () => {
     const g = new Game();
     g.addPlayer('a', 'С', 0.5);

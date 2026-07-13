@@ -34,13 +34,32 @@ export interface HitResult {
   depleted: boolean;
 }
 
+const TOKEN_STORE_CAP = 2000;
+
 export class Game {
   readonly players = new Map<string, GamePlayer>();
   readonly placements: Placement[] = generatePlacements();
   private nodes: NodeState[] = this.placements.map((p) => ({ hp: nodeMaxHp(p.kind), respawnAt: 0 }));
   private colorIdx = 0;
+  /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
+  private tokenStore = new Map<string, Inventory>();
 
-  addPlayer(id: string, name: string, spawnRand: number): GamePlayer | null {
+  saveByToken(token: string | undefined, inv: Inventory): void {
+    if (!token) return;
+    if (this.tokenStore.size >= TOKEN_STORE_CAP && !this.tokenStore.has(token)) {
+      const oldest = this.tokenStore.keys().next().value;
+      if (oldest !== undefined) this.tokenStore.delete(oldest);
+    }
+    this.tokenStore.delete(token);
+    this.tokenStore.set(token, inv);
+  }
+
+  loadByToken(token: string | undefined): Inventory | null {
+    if (!token) return null;
+    return this.tokenStore.get(token) ?? null;
+  }
+
+  addPlayer(id: string, name: string, spawnRand: number, token?: string): GamePlayer | null {
     if (this.players.size >= MAX_PLAYERS) return null;
     const sp = findSpawn(spawnRand);
     const player: GamePlayer = {
@@ -52,7 +71,7 @@ export class Game {
       lastSeq: 0,
       dtBudget: 0,
       moving: false,
-      inv: { wood: 0, stone: 0 },
+      inv: this.loadByToken(token) ?? { wood: 0, stone: 0 },
       lastHitAt: 0,
     };
     this.players.set(id, player);

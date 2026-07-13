@@ -26,10 +26,14 @@ export interface Inventory {
   stone: number;
 }
 
+export const MAX_CHAT_LEN = 120;
+export const CHAT_COOLDOWN_MS = 1000;
+
 export type ClientMsg =
-  | { t: 'join'; v: number; name: string }
+  | { t: 'join'; v: number; name: string; token?: string }
   | { t: 'input'; cmds: InputCmd[] }
   | { t: 'hit'; nodeId: number }
+  | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
@@ -40,8 +44,16 @@ export type ServerMsg =
   | { t: 'inv'; inv: Inventory; gained?: { res: string; amount: number } }
   | { t: 'nodeDep'; id: number }
   | { t: 'nodeUp'; id: number }
+  | { t: 'chat'; from: string; text: string }
   | { t: 'pong'; ts: number; time: number }
   | { t: 'error'; message: string };
+
+export function sanitizeChat(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .trim()
+    .slice(0, MAX_CHAT_LEN);
+}
 
 export function sanitizeName(raw: unknown): string {
   const s = String(raw ?? '').replace(/[^\p{L}\p{N} _\-#]/gu, '').trim();

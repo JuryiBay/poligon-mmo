@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  TICK_RATE, SNAPSHOT_RATE, PROTOCOL_VERSION, sanitizeName,
+  TICK_RATE, SNAPSHOT_RATE, PROTOCOL_VERSION, sanitizeName, sanitizeChat, CHAT_COOLDOWN_MS,
   type ClientMsg, type ServerMsg,
 } from '@p7/shared';
 import { Game } from './game.js';
@@ -45,6 +45,8 @@ const wss = new WebSocketServer({ server: app.server, path: '/ws', maxPayload: 1
 wss.on('connection', (ws) => {
   const id = randomUUID();
   let joined = false;
+  let token: string | undefined;
+  let lastChatAt = 0;
 
   ws.on('message', (data) => {
     let msg: ClientMsg;
@@ -59,7 +61,8 @@ wss.on('connection', (ws) => {
         ws.close();
         return;
       }
-      const player = game.addPlayer(id, sanitizeName(msg.name), Math.random());
+      token = typeof msg.token === 'string' && msg.token.length <= 64 ? msg.token : undefined;
+      const player = game.addPlayer(id, sanitizeName(msg.name), Math.random(), token);
       if (!player) {
         send(ws, { t: 'error', message: 'Сервер полон' });
         ws.close();
@@ -83,7 +86,16 @@ wss.on('connection', (ws) => {
       if (res) {
         send(ws, { t: 'inv', inv: res.inv, gained: res.gained });
         if (res.depleted) broadcast({ t: 'nodeDep', id: msg.nodeId });
+        game.saveByToken(token, res.inv);
       }
+    } else if (msg.t === 'chat' && joined) {
+      const now = Date.now();
+      if (now - lastChatAt < CHAT_COOLDOWN_MS) return;
+      const text = sanitizeChat(msg.text);
+      if (!text) return;
+      lastChatAt = now;
+      const from = game.players.get(id)?.name ?? '???';
+      broadcast({ t: 'chat', from, text });
     } else if (msg.t === 'ping') {
       send(ws, { t: 'pong', ts: msg.ts, time: Date.now() });
     }
@@ -91,6 +103,8 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     if (joined) {
+      const p = game.players.get(id);
+      if (p) game.saveByToken(token, p.inv);
       game.removePlayer(id);
       sockets.delete(id);
       broadcast({ t: 'left', id });
