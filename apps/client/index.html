@@ -125,7 +125,7 @@
   <div class="crosshair"></div>
   <div class="info" id="info">ПОЛИГОН‑7 · подключение…</div>
   <div id="res"><span>🪵 <b id="res-wood">0</b></span><span>🪨 <b id="res-stone">0</b></span></div>
-  <div id="hp-wrap" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px)+58px);transform:translateX(-50%);width:220px;">
+  <div id="hp-wrap" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 58px);transform:translateX(-50%);width:220px;">
     <div style="height:9px;background:rgba(11,15,13,.7);border:1px solid #35443a;">
       <div id="hp-bar" style="height:100%;width:100%;background:#c9503e;transition:width 200ms;"></div>
     </div>
@@ -137,14 +137,14 @@
     <div style="color:var(--fog);font-size:12px;">твой лут остался в мешке на месте смерти…<br>высадка на берег…</div>
   </div>
   <div id="hint" style="position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:13px;color:var(--paper);background:rgba(11,15,13,.6);padding:4px 10px;border:1px solid #35443a;display:none;"></div>
-  <div id="chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom,0px)+14px);width:min(320px,70vw);font-size:12px;line-height:1.5;">
+  <div id="chat" style="position:absolute;left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 14px);width:min(320px,70vw);font-size:12px;line-height:1.5;">
     <div id="chat-log" style="display:flex;flex-direction:column;gap:2px;margin-bottom:6px;"></div>
     <input id="chat-input" maxlength="120" placeholder="Enter — чат"
       style="display:none;pointer-events:auto;width:100%;background:rgba(11,15,13,.8);border:1px solid #35443a;color:var(--paper);font:inherit;padding:6px 8px;">
   </div>
-  <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom,0px)+180px);width:46px;height:46px;">💬</button>
-  <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top,0px)+8px);right:calc(env(safe-area-inset-right,0px)+230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐 СТРОЙКА [B]</button>
-  <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px)+96px);transform:translateX(-50%);display:none;gap:6px;">
+  <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 180px);width:46px;height:46px;">💬</button>
+  <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐 СТРОЙКА [B]</button>
+  <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);transform:translateX(-50%);display:none;gap:6px;">
     <button class="piece" data-kind="foundation" style="pointer-events:auto;">⬛ Фундамент<br><span>100 🪵</span></button>
     <button class="piece" data-kind="wall">🧱 Стена<br><span>50 🪵</span></button>
     <button class="piece" data-kind="doorway">🚪 Проём<br><span>50 🪵</span></button>
