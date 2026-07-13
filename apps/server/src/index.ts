@@ -11,9 +11,11 @@ import {
   type ClientMsg, type ServerMsg,
 } from '@p7/shared';
 import { Game } from './game.js';
+import { Db } from './db.js';
 
 const PORT = Number(process.env.PORT ?? 8790);
 const HOST = process.env.HOST ?? '0.0.0.0';
+const DB_PATH = process.env.DB_PATH ?? './p7.db';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDist = path.resolve(__dirname, '../../client/dist');
@@ -29,6 +31,23 @@ app.get('/healthz', async () => ({ ok: true, players: game.players.size }));
 
 const game = new Game();
 const sockets = new Map<string, WebSocket>();
+
+// персистентность: игроки и постройки переживают рестарт сервера
+let db: Db | null = null;
+try {
+  db = new Db(DB_PATH);
+  for (const [tok, savedInv] of db.loadPlayers()) game.saveByToken(tok, savedInv);
+  const structs = db.loadStructures();
+  game.restoreStructures(structs);
+  app.log.info({ path: DB_PATH, structures: structs.length }, 'SQLite подключён');
+} catch (err) {
+  app.log.error({ err }, 'SQLite недоступен — работаю без сохранений');
+}
+
+function persist(tok: string | undefined, savedInv: { wood: number; stone: number }): void {
+  game.saveByToken(tok, savedInv);
+  if (db && tok) db.savePlayer(tok, savedInv);
+}
 
 function send(ws: WebSocket, msg: ServerMsg): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -89,7 +108,7 @@ wss.on('connection', (ws) => {
       if (res) {
         send(ws, { t: 'inv', inv: res.inv, gained: res.gained });
         if (res.depleted) broadcast({ t: 'nodeDep', id: msg.nodeId });
-        game.saveByToken(token, res.inv);
+        persist(token, res.inv);
       }
     } else if (msg.t === 'attack' && joined) {
       const res = game.melee(id, Date.now());
@@ -112,7 +131,7 @@ wss.on('connection', (ws) => {
           broadcast({ t: 'kill', killer, victim: res.victimName });
           if (res.bag) broadcast({ t: 'bag', bag: res.bag });
           const victim = game.players.get(res.victimId);
-          if (victim) game.saveByToken(victim.token, victim.inv);
+          if (victim) persist(victim.token, victim.inv);
           app.log.info({ killer, victim: res.victimName }, 'убийство');
         }
       }
@@ -121,14 +140,15 @@ wss.on('connection', (ws) => {
       if (res) {
         send(ws, { t: 'inv', inv: res.inv });
         broadcast({ t: 'bagGone', id: res.bagId });
-        game.saveByToken(token, res.inv);
+        persist(token, res.inv);
       }
     } else if (msg.t === 'build' && joined) {
       const res = game.place(id, msg.kind, msg.gx, msg.gz, msg.et, Date.now());
       if (res) {
         broadcast({ t: 'built', s: res.s });
+        if (db) db.saveStructure(res.s);
         send(ws, { t: 'inv', inv: res.inv });
-        game.saveByToken(token, res.inv);
+        persist(token, res.inv);
       }
     } else if (msg.t === 'chat' && joined) {
       const now = Date.now();
@@ -146,7 +166,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     if (joined) {
       const p = game.players.get(id);
-      if (p) game.saveByToken(token, p.inv);
+      if (p) persist(token, p.inv);
       game.removePlayer(id);
       sockets.delete(id);
       broadcast({ t: 'left', id });

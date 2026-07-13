@@ -11,10 +11,12 @@
   "dependencies": {
     "@fastify/static": "^7.0.4",
     "@p7/shared": "workspace:*",
+    "better-sqlite3": "^12.11.1",
     "fastify": "^4.28.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^20.14.0",
     "@types/ws": "^8.5.10",
     "tsx": "^4.16.0",

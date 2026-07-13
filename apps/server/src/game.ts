@@ -57,6 +57,14 @@ export class Game {
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
 
+  /** Восстановление построек после рестарта. */
+  restoreStructures(list: Structure[]): void {
+    for (const s of list) {
+      this.build.add(s);
+      this.structSeq = Math.max(this.structSeq, s.id);
+    }
+  }
+
   saveByToken(token: string | undefined, inv: Inventory): void {
     if (!token) return;
     if (this.tokenStore.size >= TOKEN_STORE_CAP && !this.tokenStore.has(token)) {

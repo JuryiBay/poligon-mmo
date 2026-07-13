@@ -1,0 +1,71 @@
+// Персистентность: SQLite (better-sqlite3, синхронный — идеально для тика).
+// На Railway хранится на volume (/data), локально — файл рядом.
+import Database from 'better-sqlite3';
+import type { Inventory, Structure, StructKind, EdgeType } from '@p7/shared';
+
+export class Db {
+  private db: Database.Database;
+  private upsertPlayer: Database.Statement;
+  private insertStruct: Database.Statement;
+
+  constructor(path: string) {
+    this.db = new Database(path);
+    this.db.pragma('journal_mode = WAL');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS players (
+        token TEXT PRIMARY KEY,
+        wood INTEGER NOT NULL DEFAULT 0,
+        stone INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS structures (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        gx INTEGER NOT NULL,
+        gz INTEGER NOT NULL,
+        et TEXT,
+        y REAL NOT NULL
+      );
+    `);
+    this.upsertPlayer = this.db.prepare(`
+      INSERT INTO players (token, wood, stone, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(token) DO UPDATE SET wood = excluded.wood, stone = excluded.stone, updated_at = excluded.updated_at
+    `);
+    this.insertStruct = this.db.prepare(
+      'INSERT OR IGNORE INTO structures (id, kind, gx, gz, et, y) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+  }
+
+  savePlayer(token: string, inv: Inventory): void {
+    this.upsertPlayer.run(token, inv.wood, inv.stone, Date.now());
+  }
+
+  loadPlayers(): Map<string, Inventory> {
+    const rows = this.db.prepare('SELECT token, wood, stone FROM players').all() as
+      Array<{ token: string; wood: number; stone: number }>;
+    const out = new Map<string, Inventory>();
+    for (const r of rows) out.set(r.token, { wood: r.wood, stone: r.stone });
+    return out;
+  }
+
+  saveStructure(s: Structure): void {
+    this.insertStruct.run(s.id, s.kind, s.gx, s.gz, s.et, s.y);
+  }
+
+  loadStructures(): Structure[] {
+    const rows = this.db.prepare('SELECT id, kind, gx, gz, et, y FROM structures ORDER BY id').all() as
+      Array<{ id: number; kind: string; gx: number; gz: number; et: string | null; y: number }>;
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind as StructKind,
+      gx: r.gx,
+      gz: r.gz,
+      et: (r.et as EdgeType | null) ?? null,
+      y: r.y,
+    }));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
