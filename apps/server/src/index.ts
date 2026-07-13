@@ -161,6 +161,12 @@ wss.on('connection', (ws) => {
         send(ws, { t: 'vitals', v: res.vitals });
         persist(token, res.inv);
       }
+    } else if (msg.t === 'cook' && joined) {
+      const res = game.cook(id, Date.now());
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        persist(token, res.inv);
+      }
     } else if (msg.t === 'drink' && joined) {
       const v = game.drink(id, Date.now());
       if (v) send(ws, { t: 'vitals', v });
@@ -233,6 +239,7 @@ wss.on('connection', (ws) => {
 // Игровой цикл: симуляция TICK_RATE Гц, снапшоты SNAPSHOT_RATE Гц.
 let lastTick = process.hrtime.bigint();
 let snapAccum = 0;
+let decayAccum = 0;
 setInterval(() => {
   const now = process.hrtime.bigint();
   const dt = Number(now - lastTick) / 1e9;
@@ -276,6 +283,18 @@ setInterval(() => {
       broadcast({ t: 'structHp', id: h.id, hp: h.hp, max: h.max });
       if (db) db.updateStructure(h.id, h.hp, !!game.build.all.get(h.id)?.open);
     }
+  }
+
+  // гниение брошенных построек (раз в 30 секунд)
+  decayAccum += dt;
+  if (decayAccum >= 30) {
+    decayAccum = 0;
+    const d = game.tickDecay();
+    for (const id2 of d.gone) {
+      broadcast({ t: 'structGone', id: id2 });
+      if (db) db.deleteStructure(id2);
+    }
+    if (db) for (const st of d.changed) db.updateStructure(st.id, st.hp, !!st.open);
   }
 
   // выживание: голод/жажда/холод, возможна смерть от среды

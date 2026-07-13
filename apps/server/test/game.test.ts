@@ -488,6 +488,58 @@ describe('Game', () => {
     expect(hurt!.hp).toBe(100);
   });
 
+  test('револьвер: бьёт больнее лука, тратит патроны, без них молчит', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Стрелок', 0.5)!;
+    const v = g.addPlayer('v', 'Мишень', 0.5)!;
+    a.inv = { revolver: 1, bullet: 1 };
+    g.setTool('a', 'revolver');
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
+    v.state = { ...v.state, x: 0.2, z: -30, y: 1 };
+    const r = g.shoot('a', 10_000);
+    expect(r).not.toBeNull();
+    expect(r!.outcome!.hp).toBe(45); // 100 − 55
+    expect(g.shoot('a', 11_000)).toBeNull(); // патроны кончились
+  });
+
+  test('жарка: у костра сырое → жареное, вдали — нет; жареное едят первым', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Повар', 0.5)!;
+    p.inv = { wood: 200, stone: 40, meat: 2 };
+    p.state = { ...p.state, x: 20, z: 20 };
+    expect(g.cook('a', 1000)).toBeNull(); // костра нет
+    g.place('a', 'campfire', 10, 10, null, 2000);
+    const r = g.cook('a', 5000);
+    expect(r).not.toBeNull();
+    expect(r!.inv.meat).toBe(1);
+    expect(r!.inv.cookedmeat).toBe(1);
+    // приоритет еды: жареное (+50)
+    p.vitals = { ...p.vitals, hunger: 40 };
+    const ate = g.eat('a', 10_000)!;
+    expect(ate.vitals.hunger).toBe(90);
+    expect(ate.inv.cookedmeat ?? 0).toBe(0);
+  });
+
+  test('decay: без Опорного пункта гниёт до разрушения, под защитой — нет', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Строитель', 0.5, 'ток')!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 2000 };
+    const lone = g.place('a', 'foundation', 10, 10, null, 1000)!;   // без ТС
+    p.state = { ...p.state, x: 100, z: 100 };
+    g.place('a', 'cupboard', 50, 50, null, 2000);                    // база с ТС
+    const safe = g.place('a', 'foundation', 51, 50, null, 3000)!;
+    const safeHp = safe.s.hp;
+    // 10 тиков гниения
+    let gone = false;
+    for (let i = 0; i < 250 && !gone; i++) {
+      const d = g.tickDecay();
+      if (d.gone.includes(lone.s.id)) gone = true;
+    }
+    expect(gone).toBe(true);                        // одинокий фундамент сгнил (500/2.5=200 тиков)
+    expect(g.build.all.get(safe.s.id)!.hp).toBe(safeHp); // под ТС не тронут
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

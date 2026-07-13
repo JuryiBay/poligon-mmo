@@ -1,5 +1,5 @@
 // Предметы, инвентарь, рецепты и характеристики оружия.
-export type ItemId = 'wood' | 'stone' | 'berries' | 'meat' | 'spear' | 'bow' | 'arrow' | 'bomb';
+export type ItemId = 'wood' | 'stone' | 'berries' | 'meat' | 'cookedmeat' | 'spear' | 'bow' | 'arrow' | 'bomb' | 'revolver' | 'bullet';
 
 /** Инвентарь: количество по предметам. Отсутствие ключа = 0. */
 export type Inventory = Partial<Record<ItemId, number>>;
@@ -42,10 +42,12 @@ export const RECIPES: Record<string, Recipe> = {
   bow: { cost: { wood: 200 }, out: 'bow', n: 1, label: 'Лук', bench: true },
   arrow: { cost: { wood: 25, stone: 10 }, out: 'arrow', n: 5, label: 'Стрелы ×5', bench: true },
   bomb: { cost: { wood: 200, stone: 150 }, out: 'bomb', n: 1, label: 'Сатчель-бомба', bench: true },
+  revolver: { cost: { wood: 100, stone: 250 }, out: 'revolver', n: 1, label: 'Револьвер', bench: true },
+  bullet: { cost: { wood: 20, stone: 60 }, out: 'bullet', n: 5, label: 'Патроны ×5', bench: true },
 };
 
 // ── оружие ───────────────────────────────────────
-export type ToolId = 'axe' | 'spear' | 'bow';
+export type ToolId = 'axe' | 'spear' | 'bow' | 'revolver';
 
 export interface ToolStats {
   damage: number;
@@ -56,15 +58,21 @@ export interface ToolStats {
 export const TOOLS: Record<ToolId, ToolStats> = {
   axe: { damage: 25, range: 2.4 },
   spear: { damage: 40, range: 3.1 },
-  bow: { damage: 5, range: 1.8 }, // луком в упор бьют слабо
+  bow: { damage: 5, range: 1.8 },      // в упор бьют слабо
+  revolver: { damage: 8, range: 1.8 }, // рукоятью
 };
 
-export const isToolId = (v: unknown): v is ToolId => v === 'axe' || v === 'spear' || v === 'bow';
+export const isToolId = (v: unknown): v is ToolId =>
+  v === 'axe' || v === 'spear' || v === 'bow' || v === 'revolver';
 
 export const ARROW_DAMAGE = 40;
 export const BOW_MAX_DIST = 45;
 export const BOW_HIT_RADIUS = 1.0;   // максимальный промах луча от центра жертвы, м
 export const BOW_COOLDOWN_MS = 1000;
+export const REVOLVER_DAMAGE = 55;
+export const REVOLVER_MAX_DIST = 60;
+export const REVOLVER_HIT_RADIUS = 0.9;
+export const REVOLVER_COOLDOWN_MS = 600;
 
 // ── выживание ────────────────────────────────────
 export const HUNGER_PER_SEC = 100 / (25 * 60);  // голод: ноль за 25 минут
@@ -77,7 +85,9 @@ export const COLD_DAMAGE_AT = 80;               // с этого уровня х
 export const STARVE_DPS = 0.5;                  // урон при нулевом голоде/жажде
 export const COLD_DPS = 1.0;
 export const EAT_BERRIES_GAIN = 20;
-export const EAT_MEAT_GAIN = 35;
+export const EAT_MEAT_GAIN = 15;      // сырое — на крайний случай
+export const EAT_COOKED_GAIN = 50;    // жареное у костра — главная еда
+export const COOK_COOLDOWN_MS = 1500;
 
 // ── животные ─────────────────────────────────────
 export type AnimalKind = 'deer' | 'wolf';

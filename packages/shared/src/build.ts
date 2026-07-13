@@ -38,6 +38,8 @@ export function structMaxHp(kind: StructKind): number {
 
 export const CUPBOARD_RADIUS = 16;   // зона «чужим не строить», м
 export const BENCH_RADIUS = 4;       // радиус работы верстака, м
+export const DECAY_TICK_MS = 30_000;      // шаг гниения
+export const DECAY_HP_PER_TICK = 2.5;     // 5 hp/мин: стена 250 живёт ~50 минут без ТС
 
 export interface Structure {
   id: number;

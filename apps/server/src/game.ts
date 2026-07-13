@@ -14,6 +14,9 @@ import {
   ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_FLEE_DIST, WOLF_AGGRO_DIST,
   WOLF_BITE_RANGE, WOLF_BITE_DMG, WOLF_BITE_COOLDOWN_MS, ANIMAL_RESPAWN_MS,
   BOMB_FUSE_MS, BOMB_DAMAGE, BOMB_SPLASH_DAMAGE, BOMB_SPLASH_RADIUS, BOMB_PLANT_RANGE,
+  REVOLVER_DAMAGE, REVOLVER_MAX_DIST, REVOLVER_HIT_RADIUS, REVOLVER_COOLDOWN_MS,
+  EAT_COOKED_GAIN, COOK_COOLDOWN_MS, FIRE_WARM_RADIUS as COOK_RADIUS,
+  DECAY_HP_PER_TICK,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
   type AnimalKind, type NetAnimal,
@@ -318,11 +321,16 @@ export class Game {
     | null {
     const a = this.players.get(shooterId);
     if (!a) return null;
-    if (a.tool !== 'bow') return null;
-    if (invGet(a.inv, 'arrow') <= 0) return null;
-    if (now - a.lastShotAt < BOW_COOLDOWN_MS) return null;
+    if (a.tool !== 'bow' && a.tool !== 'revolver') return null;
+    const gun = a.tool === 'revolver';
+    const ammo = gun ? 'bullet' as const : 'arrow' as const;
+    if (invGet(a.inv, ammo) <= 0) return null;
+    if (now - a.lastShotAt < (gun ? REVOLVER_COOLDOWN_MS : BOW_COOLDOWN_MS)) return null;
     a.lastShotAt = now;
-    a.inv = invAdd(a.inv, 'arrow', -1);
+    a.inv = invAdd(a.inv, ammo, -1);
+    const maxDist = gun ? REVOLVER_MAX_DIST : BOW_MAX_DIST;
+    const hitR = gun ? REVOLVER_HIT_RADIUS : BOW_HIT_RADIUS;
+    const dmg = gun ? REVOLVER_DAMAGE : ARROW_DAMAGE;
 
     const { yaw, pitch } = a.state;
     const dir = {
@@ -334,13 +342,13 @@ export class Game {
 
     let victim: GamePlayer | null = null;
     let animalHit: AnimalState | null = null;
-    let bestT = BOW_MAX_DIST;
+    let bestT = maxDist;
     const ray = (tx: number, ty: number, tz: number): number | null => {
       const cx = tx - from.x, cy = ty - from.y, cz = tz - from.z;
       const t = cx * dir.x + cy * dir.y + cz * dir.z;
-      if (t < 0.5 || t > BOW_MAX_DIST) return null;
+      if (t < 0.5 || t > maxDist) return null;
       const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
-      if (Math.sqrt(px * px + py * py + pz * pz) > BOW_HIT_RADIUS) return null;
+      if (Math.sqrt(px * px + py * py + pz * pz) > hitR) return null;
       return t;
     };
     for (const p of this.players.values()) {
@@ -357,11 +365,11 @@ export class Game {
       ? { x: victim.state.x, y: victim.state.y + 1.0, z: victim.state.z }
       : animalHit
         ? { x: animalHit.x, y: animalHit.y + 0.6, z: animalHit.z }
-        : { x: from.x + dir.x * BOW_MAX_DIST, y: from.y + dir.y * BOW_MAX_DIST, z: from.z + dir.z * BOW_MAX_DIST };
+        : { x: from.x + dir.x * maxDist, y: from.y + dir.y * maxDist, z: from.z + dir.z * maxDist };
     let outcome: DamageOutcome | null = null;
-    if (victim) outcome = this.applyDamage(victim, ARROW_DAMAGE, now);
+    if (victim) outcome = this.applyDamage(victim, dmg, now);
     else if (animalHit) {
-      const r = this.damageAnimal(animalHit.id, ARROW_DAMAGE, now);
+      const r = this.damageAnimal(animalHit.id, dmg, now);
       if (r) outcome = { victimId: `animal:${animalHit.id}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
     }
     return { outcome, from, to };
@@ -393,18 +401,28 @@ export class Game {
     const p = this.players.get(playerId);
     if (!p) return null;
     if (now - p.lastConsumeAt < 700) return null;
-    const hasBerries = invGet(p.inv, 'berries') > 0;
-    const hasMeat = invGet(p.inv, 'meat') > 0;
-    if (!hasBerries && !hasMeat) return null;
+    const menu: Array<[ 'cookedmeat' | 'berries' | 'meat', number ]> = [
+      ['cookedmeat', EAT_COOKED_GAIN], ['berries', EAT_BERRIES_GAIN], ['meat', EAT_MEAT_GAIN],
+    ];
+    const dish = menu.find(([item]) => invGet(p.inv, item) > 0);
+    if (!dish) return null;
     p.lastConsumeAt = now;
-    if (hasMeat) {
-      p.inv = invAdd(p.inv, 'meat', -1);
-      p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + EAT_MEAT_GAIN) };
-    } else {
-      p.inv = invAdd(p.inv, 'berries', -1);
-      p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + EAT_BERRIES_GAIN) };
-    }
+    p.inv = invAdd(p.inv, dish[0], -1);
+    p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + dish[1]) };
     return { inv: p.inv, vitals: p.vitals };
+  }
+
+  /** Пожарить мясо: нужен горящий костёр рядом. */
+  cook(playerId: string, now: number): { inv: Inventory } | null {
+    const p = this.players.get(playerId);
+    if (!p || invGet(p.inv, 'meat') <= 0) return null;
+    if (now - p.lastConsumeAt < COOK_COOLDOWN_MS) return null;
+    const nearFire = this.build.firePositions().some((f) =>
+      Math.hypot(f.x - p.state.x, f.z - p.state.z) <= COOK_RADIUS);
+    if (!nearFire) return null;
+    p.lastConsumeAt = now;
+    p.inv = invAdd(invAdd(p.inv, 'meat', -1), 'cookedmeat', 1);
+    return { inv: p.inv };
   }
 
   /** Попить: нужно стоять у воды. */
@@ -483,6 +501,24 @@ export class Game {
     }
     this.bags.delete(bagId);
     return { inv: p.inv, bagId };
+  }
+
+  /** Гниение: постройки вне зоны любого Опорного пункта теряют hp. */
+  tickDecay(): { gone: number[]; changed: Structure[] } {
+    const gone: number[] = [];
+    const changed: Structure[] = [];
+    for (const st of Array.from(this.build.all.values())) {
+      const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+      if (this.build.claimOwner(c.x, c.z) !== null) continue; // под защитой ТС
+      st.hp -= DECAY_HP_PER_TICK;
+      if (st.hp <= 0) {
+        this.build.remove(st.id);
+        gone.push(st.id);
+      } else {
+        changed.push(st);
+      }
+    }
+    return { gone, changed };
   }
 
   /** Истёкшие мешки. */

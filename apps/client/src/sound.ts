@@ -34,4 +34,5 @@ export const sfx = {
   loot: () => { blip(340, 0.07, 'triangle', 0.15); blip(500, 0.09, 'triangle', 0.12); },
   boom: () => { blip(50, 0.7, 'sawtooth', 0.5); blip(35, 1.0, 'triangle', 0.4); blip(120, 0.25, 'square', 0.3); },
   tick: () => blip(900, 0.05, 'square', 0.1),
+  bang: () => { blip(180, 0.12, 'square', 0.4); blip(70, 0.2, 'sawtooth', 0.3); },
 };

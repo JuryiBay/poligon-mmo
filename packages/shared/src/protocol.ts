@@ -54,6 +54,7 @@ export type ClientMsg =
   | { t: 'craft'; recipe: string }
   | { t: 'tool'; tool: string }
   | { t: 'eat' }
+  | { t: 'cook' }
   | { t: 'drink' }
   | { t: 'loot'; bagId: number }
   | { t: 'use'; id: number }

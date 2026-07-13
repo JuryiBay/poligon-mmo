@@ -4,7 +4,8 @@ import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
   BuildState, BUILD_COST, CELL, groundAt, terrainH,
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
-  invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS, tokenTag, structureCenter, WORLD_RADIUS,
+  invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS, REVOLVER_COOLDOWN_MS, FIRE_WARM_RADIUS,
+  tokenTag, structureCenter, WORLD_RADIUS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
@@ -97,6 +98,28 @@ const bowMesh = (() => {
   g.add(new THREE.Line(stringGeo, new THREE.LineBasicMaterial({ color: '#d9d2c0' })));
   g.position.set(0.3, -0.18, -0.55);
   g.rotation.set(0, -0.35, 0);
+  g.visible = false;
+  camera.add(g);
+  return g;
+})();
+
+// револьвер от первого лица
+const revolverMesh = (() => {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: '#4a4f4c', flatShading: true, metalness: 0.6 });
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.09),
+    new THREE.MeshStandardMaterial({ color: '#5f462f', flatShading: true }));
+  grip.position.set(0, -0.08, 0.06);
+  grip.rotation.x = 0.35;
+  g.add(grip);
+  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.3), steel);
+  barrel.position.set(0, 0.02, -0.12);
+  g.add(barrel);
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.07, 6), steel);
+  drum.rotation.z = Math.PI / 2;
+  drum.position.set(0, 0, 0.02);
+  g.add(drum);
+  g.position.set(0.3, -0.22, -0.5);
   g.visible = false;
   camera.add(g);
   return g;
@@ -214,13 +237,15 @@ function updateResHud(): void {
   (document.getElementById('res-wood') as HTMLElement).textContent = String(invGet(inv, 'wood'));
   (document.getElementById('res-stone') as HTMLElement).textContent = String(invGet(inv, 'stone'));
   (document.getElementById('arrow-n') as HTMLElement).textContent = String(invGet(inv, 'arrow'));
+  (document.getElementById('bullet-n') as HTMLElement).textContent = String(invGet(inv, 'bullet'));
   (document.getElementById('berry-n') as HTMLElement).textContent = String(invGet(inv, 'berries'));
   document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
     const tool = (el as HTMLElement).dataset.tool as ToolId;
     el.classList.toggle('none', tool !== 'axe' && invGet(inv, tool) <= 0);
   });
-  (document.getElementById('berry-n') as HTMLElement).textContent = String(invGet(inv, 'berries') + invGet(inv, 'meat'));
-  (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', invGet(inv, 'berries') + invGet(inv, 'meat') <= 0);
+  const edibleN = invGet(inv, 'berries') + invGet(inv, 'meat') + invGet(inv, 'cookedmeat');
+  (document.getElementById('berry-n') as HTMLElement).textContent = String(edibleN);
+  (document.getElementById('btn-eat') as HTMLElement).classList.toggle('none', edibleN <= 0);
   const invPanel = document.getElementById('inv-panel') as HTMLElement;
   if (invPanel.style.display === 'flex') refreshInvPanel();
   const benchOk = selfState ? buildState.benchNear(selfState.x, selfState.z) : false;
@@ -257,6 +282,14 @@ function selectTool(tool: ToolId): void {
   axe.visible = joined && tool === 'axe';
   spearMesh.visible = joined && tool === 'spear';
   bowMesh.visible = joined && tool === 'bow';
+  revolverMesh.visible = joined && tool === 'revolver';
+}
+
+/** Рядом ли горящий костёр (жарка). */
+function nearFire(): boolean {
+  if (!selfState) return false;
+  return buildState.firePositions().some((f) =>
+    Math.hypot(f.x - selfState!.x, f.z - selfState!.z) <= FIRE_WARM_RADIUS);
 }
 
 /** У воды ли игрок (можно пить). */
@@ -595,7 +628,11 @@ window.addEventListener('keydown', (e) => {
     const target = pickStruct();
     if (target !== null) { net.sendBomb(target); sfx.tick(); }
   }
-  if (e.code === 'KeyF' && joined && invGet(inv, 'berries') + invGet(inv, 'meat') > 0) {
+  if (e.code === 'KeyH' && joined && invGet(inv, 'meat') > 0 && nearFire()) {
+    net.sendCook();
+    sfx.hitWood();
+  }
+  if (e.code === 'KeyF' && joined && invGet(inv, 'berries') + invGet(inv, 'meat') + invGet(inv, 'cookedmeat') > 0) {
     net.sendEat();
     sfx.loot();
   }
@@ -606,7 +643,7 @@ window.addEventListener('keydown', (e) => {
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {
-    const toolMap: Record<string, ToolId> = { Digit1: 'axe', Digit2: 'spear', Digit3: 'bow' };
+    const toolMap: Record<string, ToolId> = { Digit1: 'axe', Digit2: 'spear', Digit3: 'bow', Digit4: 'revolver' };
     if (toolMap[e.code]) selectTool(toolMap[e.code]);
   }
 });
@@ -690,6 +727,7 @@ function releaseCursor(): void {
 const ITEM_NAMES: Record<string, string> = {
   wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды', meat: '🍖 Мясо',
   spear: '🔱 Копьё', bow: '🏹 Лук', arrow: '➶ Стрелы', bomb: '💣 Сатчель',
+  cookedmeat: '🍗 Жареное мясо', revolver: '🔫 Револьвер', bullet: '•• Патроны',
 };
 
 function refreshInvPanel(): void {
@@ -735,6 +773,10 @@ document.getElementById('btn-eat')!.addEventListener('click', () => {
 document.getElementById('btn-drink')!.addEventListener('click', () => {
   net.sendDrink();
   sfx.loot();
+});
+document.getElementById('btn-cook')!.addEventListener('click', () => {
+  net.sendCook();
+  sfx.hitWood();
 });
 document.getElementById('btn-craft')!.addEventListener('click', () => {
   const panel = document.getElementById('craft-panel')!;
@@ -844,16 +886,18 @@ function frame(): void {
         } else {
           sfx.swing();
         }
-      } else if (activeTool === 'bow') {
-        // выстрел: сервер трассирует по yaw/pitch и тратит стрелу
-        if (invGet(inv, 'arrow') > 0 && now - lastShotClientAt >= BOW_COOLDOWN_MS) {
+      } else if (activeTool === 'bow' || activeTool === 'revolver') {
+        const gun = activeTool === 'revolver';
+        const ammo = gun ? 'bullet' : 'arrow';
+        const cd = gun ? REVOLVER_COOLDOWN_MS : BOW_COOLDOWN_MS;
+        if (invGet(inv, ammo) > 0 && now - lastShotClientAt >= cd) {
           lastShotClientAt = now;
-          kick = -0.03;
+          kick = gun ? -0.07 : -0.03;
           swingT = 0;
           net.sendShoot();
-          sfx.swing();
+          if (gun) sfx.bang(); else sfx.swing();
         } else {
-          sfx.swing(); // сухой щелчок — стрел нет
+          sfx.swing(); // сухой щелчок — боеприпасов нет
         }
       } else {
         kick = -0.055;
@@ -926,9 +970,11 @@ function frame(): void {
     bowMesh.position.y = -0.18 + bob * 0.3;
     bowMesh.rotation.z = sw * 0.12;
 
-    // подсказка «пить» (кнопка на таче)
+    // подсказки-кнопки по месту
     (document.getElementById('btn-drink') as HTMLElement).style.display =
       nearWater() ? 'block' : 'none';
+    (document.getElementById('btn-cook') as HTMLElement).style.display =
+      nearFire() && invGet(inv, 'meat') > 0 ? 'block' : 'none';
   }
 
   // трассеры гаснут

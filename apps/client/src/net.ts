@@ -126,6 +126,7 @@ export class Net {
   sendCraft(recipe: string): void { this.send({ t: 'craft', recipe }); }
   sendTool(tool: string): void { this.send({ t: 'tool', tool }); }
   sendEat(): void { this.send({ t: 'eat' }); }
+  sendCook(): void { this.send({ t: 'cook' }); }
   sendDrink(): void { this.send({ t: 'drink' }); }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */
