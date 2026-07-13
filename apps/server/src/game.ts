@@ -12,6 +12,7 @@ import {
   FIRE_WARM_RADIUS, COLD_DAMAGE_AT, STARVE_DPS, COLD_DPS,
   EAT_BERRIES_GAIN, EAT_MEAT_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH, groundAt,
   ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_HIDE, WOLF_HIDE,
+  BEAR_HP, BEAR_DMG, BEAR_AGGRO, BEAR_MEAT, BEAR_HIDE,
   GEAR_SLOT_OF, GEAR_WARMTH, GEAR_PROTECTION,
   DEER_FLEE_DIST, WOLF_AGGRO_DIST,
   WOLF_BITE_RANGE, WOLF_BITE_DMG, WOLF_BITE_COOLDOWN_MS, ANIMAL_RESPAWN_MS,
@@ -44,6 +45,7 @@ export interface GamePlayer {
   vitalsDirty: boolean;
   tool: ToolId;
   gear: Partial<Record<GearSlot, string>>;
+  tag: string; // метка владения: свой токен или общий код отряда
   token?: string;
   lastHitAt: number;
   lastBuildAt: number;
@@ -126,7 +128,7 @@ export class Game {
     return this.tokenStore.get(token) ?? null;
   }
 
-  addPlayer(id: string, name: string, spawnRand: number, token?: string): GamePlayer | null {
+  addPlayer(id: string, name: string, spawnRand: number, token?: string, team?: string): GamePlayer | null {
     if (this.players.size >= MAX_PLAYERS) return null;
     const sp = findSpawn(spawnRand);
     const player: GamePlayer = {
@@ -144,6 +146,7 @@ export class Game {
       vitalsDirty: false,
       tool: 'axe',
       gear: {},
+      tag: tokenTag(team && team.length >= 3 ? `team:${team}` : token),
       token,
       lastHitAt: 0,
       lastBuildAt: 0,
@@ -238,7 +241,7 @@ export class Game {
     if (y === null) return null;
 
     // зона чужого «Опорного пункта» — строить нельзя
-    const myTag = tokenTag(p.token);
+    const myTag = p.tag;
     const claim = this.build.claimOwner(center.x, center.z);
     if (claim !== null && claim !== myTag) return null;
 
@@ -277,7 +280,7 @@ export class Game {
     victim.vitals = { hunger: 100, thirst: 100, cold: 0 };
     victim.vitalsDirty = true;
     // респавн: свой спальник, иначе южный берег
-    const bag2 = this.build.mySleepbag(tokenTag(victim.token));
+    const bag2 = this.build.mySleepbag(victim.tag);
     const sp = bag2
       ? { x: bag2.gx * 2 + 1.2, y: bag2.y + 0.1, z: bag2.gz * 2, yaw: Math.atan2(bag2.gx * 2, bag2.gz * 2) }
       : (() => { const s2 = findSpawn(Math.random()); return { x: s2.x, y: s2.y, z: s2.z, yaw: Math.atan2(s2.x, s2.z) }; })();
@@ -304,6 +307,7 @@ export class Game {
     let bestDist = stats.range;
     for (const p of this.players.values()) {
       if (p.id === attackerId) continue;
+      if (a.tag && p.tag === a.tag) continue; // отряд своих не бьёт (пустой тег — не отряд)
       const dx = p.state.x - a.state.x, dz = p.state.z - a.state.z;
       const dist = Math.hypot(dx, dz);
       if (dist > stats.range || Math.abs(p.state.y - a.state.y) > 2.2) continue;
@@ -365,6 +369,7 @@ export class Game {
     };
     for (const p of this.players.values()) {
       if (p.id === shooterId) continue;
+      if (a.tag && p.tag === a.tag) continue; // своих не подстрелишь
       const t = ray(p.state.x, p.state.y + 1.0, p.state.z);
       if (t !== null && t < bestT) { bestT = t; victim = p; animalHit = null; }
     }
@@ -644,7 +649,7 @@ export class Game {
     if (!p || typeof id !== 'number') return null;
     const st = this.build.all.get(id);
     if (!st || st.kind !== 'chest') return null;
-    if ((st.ownerTag ?? '') !== tokenTag(p.token)) return null;
+    if ((st.ownerTag ?? '') !== p.tag) return null;
     if (Math.hypot(st.gx * 2 - p.state.x, st.gz * 2 - p.state.z) > 3.5) return null;
     return { chest: st };
   }
@@ -681,7 +686,7 @@ export class Game {
     if (!p || typeof id !== 'number') return null;
     const st = this.build.all.get(id);
     if (!st || st.kind !== 'door') return null;
-    if ((st.ownerTag ?? '') !== tokenTag(p.token)) return null;
+    if ((st.ownerTag ?? '') !== p.tag) return null;
     const c = structureCenter(st.kind, st.gx, st.gz, st.et);
     if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > 3) return null;
     this.build.setOpen(id, !st.open);
@@ -701,7 +706,7 @@ export class Game {
     p.lastMeleeAt = now;
     const max = structMaxHp(st.kind);
     // своя постройка + топор = РЕМОНТ (5 дерева → +25 прочности)
-    if (st.ownerTag === tokenTag(p.token) && p.tool === 'axe' && st.hp < max) {
+    if (st.ownerTag === p.tag && p.tool === 'axe' && st.hp < max) {
       if (invGet(p.inv, 'wood') < 5) return { id, hp: st.hp, max, gone: false };
       p.inv = invAdd(p.inv, 'wood', -5);
       st.hp = Math.min(max, st.hp + 25);
@@ -720,11 +725,12 @@ export class Game {
       const r = 40 + Math.random() * (ISLAND_RADIUS - 70);
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (kind === 'wolf' && z > 60) continue; // волки — центр и север
+      if (kind === 'bear' && z > -120) continue; // медведи — только снега
       const y = terrainH(x, z);
       if (y < 1.2) continue;
       this.animals.set(++this.animalSeq, {
         id: this.animalSeq, kind, x, y, z, yaw: a,
-        hp: kind === 'deer' ? DEER_HP : WOLF_HP,
+        hp: kind === 'deer' ? DEER_HP : kind === 'bear' ? BEAR_HP : WOLF_HP,
         dirX: 0, dirZ: 0, wanderT: 0, lastBiteAt: 0,
       });
       return;
@@ -737,6 +743,7 @@ export class Game {
       this.animalsSpawned = true;
       for (let i = 0; i < 14; i++) this.spawnAnimal('deer');
       for (let i = 0; i < 9; i++) this.spawnAnimal('wolf');
+      for (let i = 0; i < 3; i++) this.spawnAnimal('bear');
     }
     const bites: Array<{ victimId: string; outcome: DamageOutcome }> = [];
     const colliders = this.build.colliders();
@@ -747,12 +754,21 @@ export class Game {
         const d = Math.hypot(p.state.x - a.x, p.state.z - a.z);
         if (d < nd) { nd = d; nearest = p; }
       }
-      let speed = a.kind === 'deer' ? 1.3 : 1.1;
+      let speed = a.kind === 'deer' ? 1.3 : a.kind === 'bear' ? 0.9 : 1.1;
       if (a.kind === 'deer' && nearest && nd < DEER_FLEE_DIST) {
         const inv = 1 / Math.max(nd, 0.01);
         a.dirX = (a.x - nearest.state.x) * inv;
         a.dirZ = (a.z - nearest.state.z) * inv;
         speed = 6.5;
+      } else if (a.kind === 'bear' && nearest && nd < BEAR_AGGRO) {
+        const inv2 = 1 / Math.max(nd, 0.01);
+        a.dirX = (nearest.state.x - a.x) * inv2;
+        a.dirZ = (nearest.state.z - a.z) * inv2;
+        speed = 5.2;
+        if (nd < WOLF_BITE_RANGE + 0.5 && now - a.lastBiteAt > 1700) {
+          a.lastBiteAt = now;
+          bites.push({ victimId: nearest.id, outcome: this.applyDamage(nearest, BEAR_DMG, now) });
+        }
       } else if (a.kind === 'wolf' && nearest && nd < WOLF_AGGRO_DIST) {
         const inv = 1 / Math.max(nd, 0.01);
         a.dirX = (nearest.state.x - a.x) * inv;
@@ -802,13 +818,13 @@ export class Game {
     const a = this.animals.get(id);
     if (!a) return null;
     a.hp -= dmg;
-    const name = a.kind === 'deer' ? 'Олень' : 'Волк';
+    const name = a.kind === 'deer' ? 'Олень' : a.kind === 'bear' ? 'МЕДВЕДЬ' : 'Волк';
     if (a.hp > 0) return { name, died: false, bag: null };
     const bag: LootBag = {
       id: ++this.bagSeq, x: a.x, y: a.y, z: a.z,
       inv: {
-        meat: a.kind === 'deer' ? DEER_MEAT : WOLF_MEAT,
-        hide: a.kind === 'deer' ? DEER_HIDE : WOLF_HIDE,
+        meat: a.kind === 'deer' ? DEER_MEAT : a.kind === 'bear' ? BEAR_MEAT : WOLF_MEAT,
+        hide: a.kind === 'deer' ? DEER_HIDE : a.kind === 'bear' ? BEAR_HIDE : WOLF_HIDE,
       },
     };
     this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });

@@ -47,7 +47,7 @@ export const MAX_CHAT_LEN = 120;
 export const CHAT_COOLDOWN_MS = 1000;
 
 export type ClientMsg =
-  | { t: 'join'; v: number; name: string; token?: string }
+  | { t: 'join'; v: number; name: string; token?: string; team?: string }
   | { t: 'input'; cmds: InputCmd[] }
   | { t: 'hit'; nodeId: number }
   | { t: 'attack' }

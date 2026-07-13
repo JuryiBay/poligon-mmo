@@ -42,11 +42,11 @@ export class Net {
 
   constructor(private events: NetEvents) {}
 
-  connect(name: string, token?: string): void {
+  connect(name: string, token?: string, team?: string): void {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws.onopen = () => {
-      this.send({ t: 'join', v: PROTOCOL_VERSION, name, token });
+      this.send({ t: 'join', v: PROTOCOL_VERSION, name, token, team });
       this.pingLoop();
     };
     this.ws.onmessage = (ev) => {

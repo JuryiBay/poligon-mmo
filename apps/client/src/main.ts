@@ -21,6 +21,7 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const infoEl = document.getElementById('info') as HTMLElement;
 const startEl = document.getElementById('start') as HTMLElement;
 const nameEl = document.getElementById('name') as HTMLInputElement;
+const teamEl = document.getElementById('team') as HTMLInputElement;
 const toastEl = document.getElementById('toast') as HTMLElement;
 
 const controller = new Controller(canvas);
@@ -1261,6 +1262,7 @@ if (tg) {
 }
 
 // стартовый экран
+teamEl.value = localStorage.getItem('p7.team') ?? '';
 nameEl.value = localStorage.getItem('p7.name')
   ?? tg?.initDataUnsafe?.user?.username
   ?? tg?.initDataUnsafe?.user?.first_name
@@ -1272,13 +1274,17 @@ if (!guestToken) {
   localStorage.setItem('p7.token', guestToken);
 }
 
-myTag = tokenTag(guestToken ?? undefined);
+const savedTeam = (localStorage.getItem('p7.team') ?? '').trim();
+myTag = tokenTag(savedTeam.length >= 3 ? `team:${savedTeam}` : (guestToken ?? undefined));
 
 document.getElementById('play')!.addEventListener('click', () => {
   const name = nameEl.value.trim() || `Гражданин-${Math.floor(Math.random() * 900 + 100)}`;
   localStorage.setItem('p7.name', name);
+  const team = teamEl.value.trim();
+  localStorage.setItem('p7.team', team);
+  myTag = tokenTag(team.length >= 3 ? `team:${team}` : (guestToken ?? undefined));
   initAudio();
-  net.connect(name, guestToken ?? undefined);
+  net.connect(name, guestToken ?? undefined, team || undefined);
 });
 nameEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') (document.getElementById('play') as HTMLButtonElement).click();
@@ -1296,6 +1302,24 @@ resize();
 
 let infoAccum = 0;
 const clock = new THREE.Clock();
+
+// дождь: детерминирован от серверного времени — у всех одинаково
+const RAIN_GEO = new THREE.BufferGeometry();
+RAIN_GEO.setAttribute('position', new THREE.BufferAttribute(new Float32Array(700 * 3), 3));
+const rain = new THREE.Points(RAIN_GEO, new THREE.PointsMaterial({
+  color: '#9db8c8', size: 0.13, transparent: true, opacity: 0.65,
+}));
+rain.frustumCulled = false;
+rain.visible = false;
+world.scene.add(rain);
+const rainSeeds = new Float32Array(700 * 3);
+for (let i = 0; i < 700 * 3; i++) rainSeeds[i] = Math.random();
+
+function isRaining(serverNow: number): boolean {
+  return Math.floor(serverNow / 1_800_000) % 3 === 1 && (serverNow % 1_800_000) < 360_000;
+}
+
+let lastHowl = 0;
 
 function frame(): void {
   requestAnimationFrame(frame);
@@ -1450,6 +1474,27 @@ function frame(): void {
   structMeshes.update(t);
 
   animalsView.update(dt);
+  // дождь и вой
+  const raining = isRaining(serverNow);
+  rain.visible = raining && !!selfState;
+  if (raining && selfState) {
+    const rp = RAIN_GEO.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < 700; i++) {
+      const fall = ((t * (0.7 + rainSeeds[i * 3 + 1]) * 9 + rainSeeds[i * 3] * 20) % 20);
+      rp.setXYZ(i,
+        selfState.x + (rainSeeds[i * 3] - 0.5) * 40,
+        selfState.y + 14 - fall,
+        selfState.z + (rainSeeds[i * 3 + 2] - 0.5) * 40);
+    }
+    rp.needsUpdate = true;
+  }
+  if (nightK(serverNow) > 0.5 && performance.now() - lastHowl > 35_000) {
+    const wolfNear = animalsView.positions().length > 0 && selfState;
+    if (wolfNear) {
+      lastHowl = performance.now();
+      sfx.howl();
+    }
+  }
   remotes.update(serverNow - INTERP_DELAY_MS, dt);
   world.update(t, dt, serverNow, selfState?.x ?? 0, selfState?.z ?? 0);
   renderer.render(world.scene, camera);

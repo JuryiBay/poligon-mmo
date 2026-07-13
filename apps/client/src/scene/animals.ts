@@ -71,6 +71,38 @@ function makeWolf(): { group: THREE.Group; legs: THREE.Object3D[] } {
   return { group: g, legs };
 }
 
+function makeBear(): { group: THREE.Group; legs: THREE.Object3D[] } {
+  const fur = new THREE.MeshStandardMaterial({ color: '#4c3826', flatShading: true });
+  const dark = new THREE.MeshStandardMaterial({ color: '#33251a', flatShading: true });
+  const g = new THREE.Group();
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.85, 1.5), fur);
+  torso.position.y = 0.85;
+  torso.castShadow = true;
+  g.add(torso);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.55), dark);
+  head.position.set(0, 1.15, -0.95);
+  g.add(head);
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.22), fur);
+  snout.position.set(0, 1.05, -1.28);
+  g.add(snout);
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.08), dark);
+    ear.position.set(sx * 0.18, 1.42, -0.9);
+    g.add(ear);
+  }
+  const legs: THREE.Object3D[] = [];
+  for (const [lx, lz] of [[-0.3, -0.5], [0.3, -0.5], [-0.3, 0.5], [0.3, 0.5]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(lx, 0.5, lz);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.55, 0.22), dark);
+    leg.position.y = -0.27;
+    pivot.add(leg);
+    g.add(pivot);
+    legs.push(pivot);
+  }
+  return { group: g, legs };
+}
+
 export class Animals {
   private views = new Map<number, AnimalView>();
 
@@ -82,7 +114,7 @@ export class Animals {
       seen.add(a.id);
       let v = this.views.get(a.id);
       if (!v) {
-        const made = a.kind === 'deer' ? makeDeer() : makeWolf();
+        const made = a.kind === 'deer' ? makeDeer() : a.kind === 'bear' ? makeBear() : makeWolf();
         made.group.position.set(a.x, a.y, a.z);
         this.scene.add(made.group);
         v = { group: made.group, legs: made.legs, tx: a.x, ty: a.y, tz: a.z, tyaw: a.yaw, phase: 0 };

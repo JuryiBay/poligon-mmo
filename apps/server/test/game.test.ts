@@ -667,6 +667,55 @@ describe('Game', () => {
     expect(take!.chest.wood ?? 0).toBe(0);
   });
 
+  test('отряд: общий код = общие двери, свои не ранятся', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Кэп', 0.5, 'ток-а', 'альфа')!;
+    const b = g.addPlayer('b', 'Боец', 0.5, 'ток-б', 'альфа')!;
+    const enemy = g.addPlayer('e', 'Враг', 0.5, 'ток-е', 'омега')!;
+    // общая метка
+    expect(a.tag).toBe(b.tag);
+    expect(a.tag).not.toBe(enemy.tag);
+    // свои не бьются, враг — да
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0 };
+    b.state = { ...b.state, x: 0, z: -1.5, y: a.state.y };
+    expect(g.melee('a', 10_000)).toBeNull(); // напарник не ранен
+    enemy.state = { ...enemy.state, x: 0, z: -1.5, y: a.state.y };
+    b.state = { ...b.state, x: 50, z: 50 };
+    const hit2 = g.melee('a', 11_000);
+    expect(hit2).not.toBeNull();
+    // дверь товарища открывается
+    a.state = { ...a.state, x: 20, z: 20 };
+    a.inv = { wood: 500 };
+    g.place('a', 'foundation', 10, 10, null, 1000);
+    g.place('a', 'doorway', 10, 10, 'h', 2000);
+    const door = g.place('a', 'door', 10, 10, 'h', 3000)!;
+    b.state = { ...b.state, x: 20, z: 20 };
+    expect(g.use('b', door.s.id)).not.toBeNull();  // напарник открыл
+    expect(g.use('e', door.s.id)).toBeNull();      // враг — нет
+  });
+
+  test('медведь: живёт в снегах, жирный лут', () => {
+    const g = new Game();
+    g.tickAnimals(0.03, 1000);
+    const bears = g.snapshotAnimals().filter((a) => a.kind === 'bear');
+    expect(bears.length).toBeGreaterThan(0);
+    for (const b of bears) expect(b.z).toBeLessThan(-100); // все в снегах
+    const hunter = g.addPlayer('h', 'Охотник', 0.5)!;
+    const bear = bears[0];
+    hunter.state = { ...hunter.state, x: bear.x, z: bear.z + 1.5, y: bear.y };
+    hunter.state = { ...hunter.state, yaw: Math.atan2(-(bear.x - hunter.state.x), -(bear.z - hunter.state.z)) };
+    let bag = null;
+    let t = 10_000;
+    for (let i = 0; i < 30 && !bag; i++) { // 220 hp / 25 удара топором = 9 ударов
+      const r = g.melee('h', t);
+      if (r?.bag) bag = r.bag;
+      t += 600;
+    }
+    expect(bag).not.toBeNull();
+    expect(bag!.inv.meat).toBe(10);
+    expect(bag!.inv.hide).toBe(6);
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

@@ -105,13 +105,18 @@ export const EAT_COOKED_GAIN = 50;    // жареное у костра — гл
 export const COOK_COOLDOWN_MS = 1500;
 
 // ── животные ─────────────────────────────────────
-export type AnimalKind = 'deer' | 'wolf';
+export type AnimalKind = 'deer' | 'wolf' | 'bear';
 export const DEER_HP = 40;
 export const WOLF_HP = 60;
 export const DEER_MEAT = 5;
 export const WOLF_MEAT = 3;
 export const DEER_HIDE = 2;
 export const WOLF_HIDE = 3;
+export const BEAR_HP = 220;
+export const BEAR_DMG = 25;
+export const BEAR_AGGRO = 20;
+export const BEAR_MEAT = 10;
+export const BEAR_HIDE = 6;
 export const DEER_FLEE_DIST = 14;
 export const WOLF_AGGRO_DIST = 16;
 export const WOLF_BITE_RANGE = 1.7;

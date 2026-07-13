@@ -104,7 +104,8 @@ wss.on('connection', (ws) => {
         return;
       }
       token = typeof msg.token === 'string' && msg.token.length <= 64 ? msg.token : undefined;
-      const player = game.addPlayer(id, sanitizeName(msg.name), Math.random(), token);
+      const team = typeof msg.team === 'string' ? msg.team.slice(0, 24) : undefined;
+      const player = game.addPlayer(id, sanitizeName(msg.name), Math.random(), token, team);
       if (!player) {
         send(ws, { t: 'error', message: 'Сервер полон' });
         ws.close();
