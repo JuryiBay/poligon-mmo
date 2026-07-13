@@ -1,8 +1,11 @@
 // Игровая комната: авторитарная симуляция всех игроков.
 import {
   simStep, isValidCmd, findSpawn, generatePlacements, nodeMaxHp, nodeYield,
+  structureCenter, BuildState,
   MAX_CMD_DT, HARVEST_RANGE, HARVEST_COOLDOWN_MS, NODE_RESPAWN_MS,
+  BUILD_COST, BUILD_RANGE, BUILD_COOLDOWN_MS,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
+  type Structure, type StructKind, type EdgeType,
 } from '@p7/shared';
 
 const MAX_PLAYERS = 40;
@@ -21,6 +24,7 @@ export interface GamePlayer {
   moving: boolean;
   inv: Inventory;
   lastHitAt: number;
+  lastBuildAt: number;
 }
 
 interface NodeState {
@@ -39,8 +43,10 @@ const TOKEN_STORE_CAP = 2000;
 export class Game {
   readonly players = new Map<string, GamePlayer>();
   readonly placements: Placement[] = generatePlacements();
+  readonly build = new BuildState();
   private nodes: NodeState[] = this.placements.map((p) => ({ hp: nodeMaxHp(p.kind), respawnAt: 0 }));
   private colorIdx = 0;
+  private structSeq = 0;
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
 
@@ -73,6 +79,7 @@ export class Game {
       moving: false,
       inv: this.loadByToken(token) ?? { wood: 0, stone: 0 },
       lastHitAt: 0,
+      lastBuildAt: 0,
     };
     this.players.set(id, player);
     return player;
@@ -99,6 +106,7 @@ export class Game {
    * времени, чем реально прошло (антиспидхак), с небольшим допуском на джиттер.
    */
   tick(realDt: number): void {
+    const colliders = this.build.colliders();
     for (const p of this.players.values()) {
       p.dtBudget = Math.min(p.dtBudget + realDt * 1.15, DT_BUDGET_CAP);
       let movedThisTick = false;
@@ -108,7 +116,7 @@ export class Game {
         if (p.dtBudget < cost) break;
         p.dtBudget -= cost;
         p.queue.shift();
-        p.state = simStep(p.state, cmd);
+        p.state = simStep(p.state, cmd, colliders);
         p.lastSeq = Math.max(p.lastSeq, cmd.seq);
         if (Math.abs(cmd.mx) > 0.01 || Math.abs(cmd.my) > 0.01) movedThisTick = true;
       }
@@ -135,6 +143,33 @@ export class Game {
     const depleted = node.hp <= 0;
     if (depleted) node.respawnAt = now + NODE_RESPAWN_MS;
     return { gained: { res: y.res, amount: y.amount }, inv: p.inv, depleted };
+  }
+
+  /** Поставить деталь. Сервер проверяет: тип, кулдаун, дальность, правила, цену. */
+  place(playerId: string, kind: unknown, gx: unknown, gz: unknown, et: unknown, now: number):
+    { s: Structure; inv: Inventory } | null {
+    const p = this.players.get(playerId);
+    if (!p) return null;
+    if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling') return null;
+    if (typeof gx !== 'number' || typeof gz !== 'number') return null;
+    const edge = et === 'h' || et === 'v' ? et : null;
+    if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
+    if (now - p.lastBuildAt < BUILD_COOLDOWN_MS) return null;
+
+    const cost = BUILD_COST[kind as StructKind];
+    if (p.inv.wood < cost) return null;
+
+    const center = structureCenter(kind as StructKind, gx, gz, edge as EdgeType | null);
+    if (Math.hypot(center.x - p.state.x, center.z - p.state.z) > BUILD_RANGE + 2) return null;
+
+    const y = this.build.canPlace(kind as StructKind, gx, gz, edge as EdgeType | null);
+    if (y === null) return null;
+
+    p.lastBuildAt = now;
+    p.inv = { ...p.inv, wood: p.inv.wood - cost };
+    const s: Structure = { id: ++this.structSeq, kind: kind as StructKind, gx, gz, et: edge as EdgeType | null, y };
+    this.build.add(s);
+    return { s, inv: p.inv };
   }
 
   /** Вернуть id нод, возродившихся к моменту now. */

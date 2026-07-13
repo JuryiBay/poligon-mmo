@@ -1,0 +1,185 @@
+// Снап-стройка: сетка 2×2 м, детали щёлкают по ячейкам и рёбрам.
+// Один и тот же код валидирует постройку на сервере и рисует призрак на клиенте.
+import { terrainH, MIN_FLOOR, WORLD_RADIUS, STATIC_COLLIDERS, type Aabb } from './world.js';
+
+export const CELL = 2;                 // размер ячейки, м
+export const WALL_H = 2.5;             // высота стены, м
+export const BUILD_RANGE = 7;          // дальность постановки от игрока, м
+export const BUILD_COOLDOWN_MS = 300;
+export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
+export const DOOR_HALF = 0.5;          // полширины проёма, м
+
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling';
+export type EdgeType = 'h' | 'v';
+
+export const BUILD_COST: Record<StructKind, number> = {
+  foundation: 100,
+  wall: 50,
+  doorway: 50,
+  ceiling: 50,
+};
+
+export interface Structure {
+  id: number;
+  kind: StructKind;
+  gx: number;          // ячейка (для стен — координата ребра ex/ez)
+  gz: number;
+  et: EdgeType | null; // только для стен/проёмов
+  y: number;           // высота основания
+}
+
+export interface FloorRect extends Aabb { y: number }
+
+export interface BuildColliders {
+  aabbs: Aabb[];
+  floors: FloorRect[];
+}
+
+const ground = (x: number, z: number) => Math.max(terrainH(x, z), MIN_FLOOR);
+
+/** Опора фундамента: верх плиты и перепад рельефа под углами. */
+export function foundationSurvey(gx: number, gz: number): { top: number; slope: number } {
+  const x = gx * CELL, z = gz * CELL;
+  const hs = [
+    ground(x - 1, z - 1), ground(x + 1, z - 1),
+    ground(x - 1, z + 1), ground(x + 1, z + 1),
+  ];
+  const max = Math.max(...hs);
+  return { top: max + 0.15, slope: max - Math.min(...hs) };
+}
+
+/** Мировая позиция центра детали (для дальности и призрака). */
+export function structureCenter(kind: StructKind, gx: number, gz: number, et: EdgeType | null): { x: number; z: number } {
+  if (kind === 'wall' || kind === 'doorway') {
+    return et === 'h'
+      ? { x: gx * CELL, z: gz * CELL - 1 }
+      : { x: gx * CELL - 1, z: gz * CELL };
+  }
+  return { x: gx * CELL, z: gz * CELL };
+}
+
+const intersects = (a: Aabb, b: Aabb) =>
+  a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
+
+export class BuildState {
+  private foundations = new Map<string, Structure>();
+  private walls = new Map<string, Structure>();
+  private ceilings = new Map<string, Structure>();
+  readonly all = new Map<number, Structure>();
+  private cache: BuildColliders | null = null;
+
+  static fKey(gx: number, gz: number): string { return `${gx}:${gz}`; }
+  static wKey(et: EdgeType, ex: number, ez: number): string { return `${et}:${ex}:${ez}`; }
+
+  add(s: Structure): void {
+    this.all.set(s.id, s);
+    if (s.kind === 'foundation') this.foundations.set(BuildState.fKey(s.gx, s.gz), s);
+    else if (s.kind === 'ceiling') this.ceilings.set(BuildState.fKey(s.gx, s.gz), s);
+    else this.walls.set(BuildState.wKey(s.et as EdgeType, s.gx, s.gz), s);
+    this.cache = null;
+  }
+
+  list(): Structure[] { return Array.from(this.all.values()); }
+
+  foundationAt(gx: number, gz: number): Structure | undefined {
+    return this.foundations.get(BuildState.fKey(gx, gz));
+  }
+  wallAt(et: EdgeType, ex: number, ez: number): Structure | undefined {
+    return this.walls.get(BuildState.wKey(et, ex, ez));
+  }
+
+  /** Число стен/проёмов по рёбрам ячейки. */
+  private wallsAroundCell(gx: number, gz: number): number {
+    let n = 0;
+    if (this.wallAt('h', gx, gz)) n++;
+    if (this.wallAt('h', gx, gz + 1)) n++;
+    if (this.wallAt('v', gx, gz)) n++;
+    if (this.wallAt('v', gx + 1, gz)) n++;
+    return n;
+  }
+
+  /** Опора стены: максимум из фундаментов по обе стороны ребра. */
+  private wallBase(et: EdgeType, ex: number, ez: number): number | null {
+    const cells: Array<[number, number]> = et === 'h'
+      ? [[ex, ez], [ex, ez - 1]]
+      : [[ex, ez], [ex - 1, ez]];
+    let base: number | null = null;
+    for (const [cx, cz] of cells) {
+      const f = this.foundationAt(cx, cz);
+      if (f) base = base === null ? f.y : Math.max(base, f.y);
+    }
+    return base;
+  }
+
+  /**
+   * Можно ли поставить деталь. Возвращает высоту основания или null.
+   * Правила: фундамент — свободная ровная ячейка в мире вне ориентиров;
+   * стена/проём — свободное ребро с фундаментом рядом;
+   * потолок — фундамент в ячейке + минимум 2 стены по рёбрам.
+   */
+  canPlace(kind: StructKind, gx: number, gz: number, et: EdgeType | null): number | null {
+    if (!Number.isInteger(gx) || !Number.isInteger(gz)) return null;
+    if (Math.abs(gx) > 40 || Math.abs(gz) > 40) return null;
+
+    if (kind === 'foundation') {
+      if (this.foundationAt(gx, gz)) return null;
+      const { top, slope } = foundationSurvey(gx, gz);
+      if (slope > MAX_SLOPE) return null;
+      const x = gx * CELL, z = gz * CELL;
+      if (Math.hypot(x, z) > WORLD_RADIUS - 2) return null;
+      const box: Aabb = { minX: x - 1, maxX: x + 1, minZ: z - 1, maxZ: z + 1 };
+      for (const c of STATIC_COLLIDERS) if (intersects(box, c)) return null;
+      // поляна стартовой базы-ориентира — не застраивать
+      if (intersects(box, { minX: 1.3, maxX: 8.7, minZ: -0.7, maxZ: 6.7 })) return null;
+      return top;
+    }
+
+    if (kind === 'wall' || kind === 'doorway') {
+      if (et !== 'h' && et !== 'v') return null;
+      if (this.wallAt(et, gx, gz)) return null;
+      return this.wallBase(et, gx, gz);
+    }
+
+    // потолок
+    const f = this.foundationAt(gx, gz);
+    if (!f) return null;
+    if (this.ceilings.get(BuildState.fKey(gx, gz))) return null;
+    if (this.wallsAroundCell(gx, gz) < 2) return null;
+    return f.y + WALL_H;
+  }
+
+  /** Коллайдеры построек: стены — препятствия, фундаменты — полы. */
+  colliders(): BuildColliders {
+    if (this.cache) return this.cache;
+    const aabbs: Aabb[] = [];
+    const floors: FloorRect[] = [];
+    for (const f of this.foundations.values()) {
+      floors.push({
+        minX: f.gx * CELL - 1, maxX: f.gx * CELL + 1,
+        minZ: f.gz * CELL - 1, maxZ: f.gz * CELL + 1,
+        y: f.y,
+      });
+    }
+    const T = 0.13; // полутолщина стены
+    for (const w of this.walls.values()) {
+      const cx = w.et === 'h' ? w.gx * CELL : w.gx * CELL - 1;
+      const cz = w.et === 'h' ? w.gz * CELL - 1 : w.gz * CELL;
+      if (w.kind === 'wall') {
+        aabbs.push(w.et === 'h'
+          ? { minX: cx - 1, maxX: cx + 1, minZ: cz - T, maxZ: cz + T }
+          : { minX: cx - T, maxX: cx + T, minZ: cz - 1, maxZ: cz + 1 });
+      } else {
+        // проём: два простенка, середина проходима
+        if (w.et === 'h') {
+          aabbs.push({ minX: cx - 1, maxX: cx - DOOR_HALF, minZ: cz - T, maxZ: cz + T });
+          aabbs.push({ minX: cx + DOOR_HALF, maxX: cx + 1, minZ: cz - T, maxZ: cz + T });
+        } else {
+          aabbs.push({ minX: cx - T, maxX: cx + T, minZ: cz - 1, maxZ: cz - DOOR_HALF });
+          aabbs.push({ minX: cx - T, maxX: cx + T, minZ: cz + DOOR_HALF, maxZ: cz + 1 });
+        }
+      }
+    }
+    this.cache = { aabbs, floors };
+    return this.cache;
+  }
+}

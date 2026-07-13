@@ -132,6 +132,24 @@
       style="display:none;pointer-events:auto;width:100%;background:rgba(11,15,13,.8);border:1px solid #35443a;color:var(--paper);font:inherit;padding:6px 8px;">
   </div>
   <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom,0px)+180px);width:46px;height:46px;">💬</button>
+  <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top,0px)+8px);right:calc(env(safe-area-inset-right,0px)+230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐 СТРОЙКА [B]</button>
+  <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px)+96px);transform:translateX(-50%);display:none;gap:6px;">
+    <button class="piece" data-kind="foundation" style="pointer-events:auto;">⬛ Фундамент<br><span>100 🪵</span></button>
+    <button class="piece" data-kind="wall">🧱 Стена<br><span>50 🪵</span></button>
+    <button class="piece" data-kind="doorway">🚪 Проём<br><span>50 🪵</span></button>
+    <button class="piece" data-kind="ceiling">⬜ Потолок<br><span>50 🪵</span></button>
+  </div>
+  <style>
+    #build-bar .piece {
+      pointer-events: auto; font: inherit; font-size: 11px; line-height: 1.4;
+      color: var(--paper); background: rgba(11,15,13,.7); border: 1px solid #35443a;
+      padding: 7px 10px; cursor: pointer; text-align: center;
+    }
+    #build-bar .piece span { color: var(--fog); font-size: 10px; }
+    #build-bar .piece.sel { border-color: var(--rust); color: var(--rust); }
+    #build-bar.on { display: flex; }
+    #btn-build.on { border-color: var(--rust); color: var(--rust); }
+  </style>
   <div id="joy" class="touch-only"><div class="thumb"></div></div>
   <button id="btn-jump" class="tbtn touch-only">ПРЫЖОК</button>
   <button id="btn-run" class="tbtn touch-only">БЕГ</button>

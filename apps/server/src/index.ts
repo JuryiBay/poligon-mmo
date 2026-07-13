@@ -75,6 +75,7 @@ wss.on('connection', (ws) => {
         players: game.snapshotPlayers(),
         depleted: game.depletedNodeIds(),
         inv: player.inv,
+        structures: game.build.list(),
       });
       const [me] = game.snapshotPlayers().filter((p) => p.id === id);
       broadcast({ t: 'joined', p: me }, id);
@@ -86,6 +87,13 @@ wss.on('connection', (ws) => {
       if (res) {
         send(ws, { t: 'inv', inv: res.inv, gained: res.gained });
         if (res.depleted) broadcast({ t: 'nodeDep', id: msg.nodeId });
+        game.saveByToken(token, res.inv);
+      }
+    } else if (msg.t === 'build' && joined) {
+      const res = game.place(id, msg.kind, msg.gx, msg.gz, msg.et, Date.now());
+      if (res) {
+        broadcast({ t: 'built', s: res.s });
+        send(ws, { t: 'inv', inv: res.inv });
         game.saveByToken(token, res.inv);
       }
     } else if (msg.t === 'chat' && joined) {

@@ -1,6 +1,7 @@
 // Симуляция движения игрока. Чистая функция: одинаково исполняется
 // на сервере (авторитарно) и на клиенте (предсказание + реконсиляция).
-import { terrainH, WORLD_RADIUS, MIN_FLOOR, resolveStatics, floorOverride } from './world.js';
+import { terrainH, WORLD_RADIUS, MIN_FLOOR, PLAYER_RADIUS, resolveStatics, floorOverride, type Aabb } from './world.js';
+import type { BuildColliders } from './build.js';
 
 export const WALK_SPEED = 4.5;   // м/с
 export const RUN_SPEED = 7.0;    // м/с
@@ -33,12 +34,39 @@ export interface InputCmd {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-export function groundAt(x: number, z: number): number {
-  return floorOverride(x, z, Math.max(terrainH(x, z), MIN_FLOOR));
+export function groundAt(x: number, z: number, build?: BuildColliders): number {
+  let floor = floorOverride(x, z, Math.max(terrainH(x, z), MIN_FLOOR));
+  if (build) {
+    for (const f of build.floors) {
+      if (x >= f.minX && x <= f.maxX && z >= f.minZ && z <= f.maxZ && f.y > floor) {
+        floor = f.y;
+      }
+    }
+  }
+  return floor;
+}
+
+/** Выталкивание из динамических AABB построек (та же логика, что и статика). */
+function resolveBuild(x: number, z: number, aabbs: Aabb[]): { x: number; z: number } {
+  let px = x, pz = z;
+  for (const b of aabbs) {
+    const minX = b.minX - PLAYER_RADIUS, maxX = b.maxX + PLAYER_RADIUS;
+    const minZ = b.minZ - PLAYER_RADIUS, maxZ = b.maxZ + PLAYER_RADIUS;
+    if (px > minX && px < maxX && pz > minZ && pz < maxZ) {
+      const dxl = px - minX, dxr = maxX - px;
+      const dzl = pz - minZ, dzr = maxZ - pz;
+      const m = Math.min(dxl, dxr, dzl, dzr);
+      if (m === dxl) px = minX;
+      else if (m === dxr) px = maxX;
+      else if (m === dzl) pz = minZ;
+      else pz = maxZ;
+    }
+  }
+  return { x: px, z: pz };
 }
 
 /** Один шаг симуляции. Возвращает НОВОЕ состояние (вход не мутируется). */
-export function simStep(s: PlayerState, c: InputCmd): PlayerState {
+export function simStep(s: PlayerState, c: InputCmd, build?: BuildColliders): PlayerState {
   const dt = clamp(c.dt, 0.001, MAX_CMD_DT);
   const yaw = Number.isFinite(c.yaw) ? c.yaw : s.yaw;
   const pitch = clamp(Number.isFinite(c.pitch) ? c.pitch : s.pitch, -MAX_PITCH, MAX_PITCH);
@@ -58,6 +86,9 @@ export function simStep(s: PlayerState, c: InputCmd): PlayerState {
   const r = Math.hypot(nx, nz);
   if (r > WORLD_RADIUS) { nx *= WORLD_RADIUS / r; nz *= WORLD_RADIUS / r; }
   ({ x: nx, z: nz } = resolveStatics(nx, nz));
+  if (build && build.aabbs.length > 0) {
+    ({ x: nx, z: nz } = resolveBuild(nx, nz, build.aabbs));
+  }
 
   let vy = s.vy;
   let grounded = s.grounded;
@@ -65,7 +96,7 @@ export function simStep(s: PlayerState, c: InputCmd): PlayerState {
   vy -= GRAVITY * dt;
   let ny = s.y + vy * dt;
 
-  const floor = groundAt(nx, nz);
+  const floor = groundAt(nx, nz, build);
   if (ny <= floor) { ny = floor; vy = 0; grounded = true; }
   else if (ny > floor + 0.002) { grounded = false; }
 

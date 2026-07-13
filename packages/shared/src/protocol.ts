@@ -1,5 +1,6 @@
 // Протокол клиент↔сервер (JSON поверх WebSocket; бинарный формат — позже).
 import type { InputCmd } from './sim.js';
+import type { Structure, StructKind, EdgeType } from './build.js';
 
 export const PROTOCOL_VERSION = 1;
 export const TICK_RATE = 30;         // Гц симуляции сервера
@@ -33,17 +34,19 @@ export type ClientMsg =
   | { t: 'join'; v: number; name: string; token?: string }
   | { t: 'input'; cmds: InputCmd[] }
   | { t: 'hit'; nodeId: number }
+  | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory }
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[] }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
   | { t: 'snap'; time: number; last: number; players: NetPlayer[] }
   | { t: 'inv'; inv: Inventory; gained?: { res: string; amount: number } }
   | { t: 'nodeDep'; id: number }
   | { t: 'nodeUp'; id: number }
+  | { t: 'built'; s: Structure }
   | { t: 'chat'; from: string; text: string }
   | { t: 'pong'; ts: number; time: number }
   | { t: 'error'; message: string };

@@ -2,10 +2,12 @@
 import {
   PROTOCOL_VERSION,
   type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
+  type Structure, type StructKind, type EdgeType,
 } from '@p7/shared';
 
 export interface NetEvents {
-  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory): void;
+  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[]): void;
+  onBuilt(s: Structure): void;
   onJoined(p: NetPlayer): void;
   onLeft(id: string): void;
   onSnap(time: number, last: number, players: NetPlayer[]): void;
@@ -37,8 +39,9 @@ export class Net {
       switch (msg.t) {
         case 'welcome':
           this.timeOffset = msg.time - Date.now();
-          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv);
+          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures);
           break;
+        case 'built': this.events.onBuilt(msg.s); break;
         case 'joined': this.events.onJoined(msg.p); break;
         case 'left': this.events.onLeft(msg.id); break;
         case 'snap': this.events.onSnap(msg.time, msg.last, msg.players); break;
@@ -74,6 +77,10 @@ export class Net {
 
   sendChat(text: string): void {
     this.send({ t: 'chat', text });
+  }
+
+  sendBuild(kind: StructKind, gx: number, gz: number, et: EdgeType | null): void {
+    this.send({ t: 'build', kind, gx, gz, et });
   }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */

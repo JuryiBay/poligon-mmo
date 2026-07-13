@@ -152,6 +152,50 @@ describe('Game', () => {
     expect(g.hit('нет-такого', 0, 1000)).toBeNull();
   });
 
+  test('стройка: постановка списывает дерево, без дерева и вне радиуса — отказ', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Строитель', 0.5)!;
+    // встаём в ячейку (10,10) и выдаём дерево
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 160, stone: 0 };
+
+    // без денег на второй фундамент
+    const r1 = g.place('a', 'foundation', 10, 10, null, 10_000);
+    expect(r1).not.toBeNull();
+    expect(r1!.inv.wood).toBe(60);
+    expect(g.build.list()).toHaveLength(1);
+
+    const r2 = g.place('a', 'foundation', 11, 10, null, 11_000);
+    expect(r2).toBeNull(); // 60 < 100
+
+    // стена по цене 50 — хватает, и она на ребре нашего фундамента
+    const r3 = g.place('a', 'wall', 10, 10, 'h', 12_000);
+    expect(r3).not.toBeNull();
+    expect(r3!.inv.wood).toBe(10);
+
+    // далеко от игрока — отказ
+    p.inv = { wood: 500, stone: 0 };
+    const r4 = g.place('a', 'foundation', -10, -10, null, 13_000);
+    expect(r4).toBeNull();
+
+    // кулдаун
+    const r5 = g.place('a', 'wall', 10, 11, 'h', 13_100);
+    const r6 = g.place('a', 'wall', 10, 10, 'v', 13_150);
+    expect(r5).not.toBeNull();
+    expect(r6).toBeNull();
+  });
+
+  test('стройка: мусорные параметры отклоняются', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'М', 0.5)!;
+    p.state = { ...p.state, x: 20, z: 20 };
+    p.inv = { wood: 1000, stone: 0 };
+    expect(g.place('a', 'ракета', 10, 10, null, 1000)).toBeNull();
+    expect(g.place('a', 'wall', 10, 10, null, 2000)).toBeNull();       // стена без ребра
+    expect(g.place('a', 'foundation', 1.5, 10, null, 3000)).toBeNull(); // дробная ячейка
+    expect(g.place('нет', 'foundation', 10, 10, null, 4000)).toBeNull();
+  });
+
   test('инвентарь переживает релог по гостевому токену', () => {
     const g = new Game();
     const p1 = g.addPlayer('a', 'Т', 0.5, 'токен-1')!;

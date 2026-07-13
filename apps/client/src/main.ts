@@ -2,10 +2,13 @@
 import * as THREE from 'three';
 import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
+  BuildState, BUILD_COST, CELL, groundAt,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
+  type Structure, type StructKind, type EdgeType,
 } from '@p7/shared';
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
+import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Controller } from './input.js';
 import { Net } from './net.js';
 import { initAudio, sfx } from './sound.js';
@@ -67,6 +70,14 @@ let bobPhase = 0;      // фаза шага
 let inv: Inventory = { wood: 0, stone: 0 };
 const depleted = new Set<number>();
 
+// стройка
+const buildState = new BuildState();
+let buildMode = false;
+let selectedPiece: StructKind = 'foundation';
+let ghost: THREE.Group | null = null;
+let ghostKey = '';
+let ghostTarget: { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean } | null = null;
+
 function toast(msg: string): void {
   toastEl.textContent = msg;
   toastEl.style.display = 'block';
@@ -83,6 +94,49 @@ function floatText(text: string): void {
   el.textContent = text;
   document.getElementById('hud')!.appendChild(el);
   setTimeout(() => el.remove(), 950);
+}
+
+/** Куда встанет деталь: снап к ячейке или ближайшему ребру перед игроком. */
+function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean; y: number } | null {
+  if (!selfState) return null;
+  const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
+  const ax = selfState.x + fx * 3.4;
+  const az = selfState.z + fz * 3.4;
+
+  let gx: number, gz: number, et: EdgeType | null = null;
+  if (selectedPiece === 'wall' || selectedPiece === 'doorway') {
+    const hx = Math.round(ax / CELL), hz = Math.round((az + 1) / CELL);
+    const vx = Math.round((ax + 1) / CELL), vz = Math.round(az / CELL);
+    const dh = Math.hypot(hx * CELL - ax, hz * CELL - 1 - az);
+    const dv = Math.hypot(vx * CELL - 1 - ax, vz * CELL - az);
+    if (dh <= dv) { et = 'h'; gx = hx; gz = hz; } else { et = 'v'; gx = vx; gz = vz; }
+  } else {
+    gx = Math.round(ax / CELL);
+    gz = Math.round(az / CELL);
+  }
+  const yPlace = buildState.canPlace(selectedPiece, gx, gz, et);
+  const ok = yPlace !== null && inv.wood >= BUILD_COST[selectedPiece];
+  const y = yPlace ?? groundAt(ax, az) + 0.15;
+  return { kind: selectedPiece, gx, gz, et, ok, y };
+}
+
+function setBuildMode(on: boolean): void {
+  buildMode = on;
+  document.getElementById('build-bar')!.classList.toggle('on', on);
+  document.getElementById('btn-build')!.classList.toggle('on', on);
+  if (!on && ghost) {
+    world.scene.remove(ghost);
+    ghost = null;
+    ghostKey = '';
+    ghostTarget = null;
+  }
+}
+
+function selectPiece(kind: StructKind): void {
+  selectedPiece = kind;
+  document.querySelectorAll('#build-bar .piece').forEach((el) => {
+    el.classList.toggle('sel', (el as HTMLElement).dataset.kind === kind);
+  });
 }
 
 /** Ближайшая живая нода в радиусе удара и в конусе взгляда. */
@@ -102,8 +156,14 @@ function pickTarget(): number | null {
   return best >= 0 ? best : null;
 }
 
+const structMeshes = new StructureMeshes(world.scene, shadows);
+
 const net = new Net({
-  onWelcome(id, players, _time, depletedIds, myInv) {
+  onWelcome(id, players, _time, depletedIds, myInv, structures) {
+    for (const s of structures) {
+      buildState.add(s);
+      structMeshes.add(s);
+    }
     selfId = id;
     for (const p of players) {
       if (p.id === id) {
@@ -136,8 +196,14 @@ const net = new Net({
       x: me.x, y: me.y, z: me.z, vy: me.vy,
       yaw: controller.yaw, pitch: controller.pitch, grounded: me.grounded,
     };
-    for (const c of pending) st = simStep(st, c);
+    const colliders = buildState.colliders();
+    for (const c of pending) st = simStep(st, c, colliders);
     selfState = st;
+  },
+  onBuilt(s: Structure) {
+    buildState.add(s);
+    structMeshes.add(s);
+    sfx.hitWood();
   },
   onInv(newInv, gained) {
     inv = newInv;
@@ -199,6 +265,23 @@ document.getElementById('btn-chat')!.addEventListener('click', () => {
   if (chatInput.style.display === 'block') closeChat(true);
   else openChat();
 });
+
+// режим стройки: B / кнопка 📐, детали — клик или клавиши 1-4
+document.getElementById('btn-build')!.addEventListener('click', () => setBuildMode(!buildMode));
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.code === 'KeyB' && joined) setBuildMode(!buildMode);
+  if (buildMode) {
+    const map: Record<string, StructKind> = {
+      Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling',
+    };
+    if (map[e.code]) selectPiece(map[e.code]);
+  }
+});
+document.querySelectorAll('#build-bar .piece').forEach((el) => {
+  el.addEventListener('click', () => selectPiece((el as HTMLElement).dataset.kind as StructKind));
+});
+selectPiece('foundation');
 
 // Telegram Mini App: разворачиваемся и подставляем имя из аккаунта
 interface TgWebApp {
@@ -263,7 +346,7 @@ function frame(): void {
       jump: inp.jump, run: inp.run,
       dt,
     };
-    selfState = simStep(selfState, cmd);
+    selfState = simStep(selfState, cmd, buildState.colliders());
     pending.push(cmd);
     outbox.push(cmd);
     if (pending.length > 240) pending.splice(0, pending.length - 240);
@@ -275,22 +358,45 @@ function frame(): void {
       lastSend = now;
     }
 
-    // удар: локальный отклик мгновенно, правда — за сервером
+    // удар/постановка: локальный отклик мгновенно, правда — за сервером
     if (controller.attackHeld && now - lastSwing >= HARVEST_COOLDOWN_MS + 50) {
       lastSwing = now;
-      kick = -0.055;
-      swingT = 0;
-      const target = pickTarget();
-      if (target !== null) {
-        world.shakeNode(target);
-        net.sendHit(target);
-        if (world.placements[target].kind === 'rock') sfx.hitStone();
-        else sfx.hitWood();
+      if (buildMode) {
+        if (ghostTarget?.ok) {
+          net.sendBuild(ghostTarget.kind, ghostTarget.gx, ghostTarget.gz, ghostTarget.et);
+        } else {
+          sfx.swing();
+        }
       } else {
-        sfx.swing();
+        kick = -0.055;
+        swingT = 0;
+        const target = pickTarget();
+        if (target !== null) {
+          world.shakeNode(target);
+          net.sendHit(target);
+          if (world.placements[target].kind === 'rock') sfx.hitStone();
+          else sfx.hitWood();
+        } else {
+          sfx.swing();
+        }
       }
     }
     kick *= Math.exp(-dt * 9);
+
+    // призрак-чертёж в режиме стройки
+    if (buildMode) {
+      const t2 = computeGhostTarget();
+      if (t2) {
+        ghostTarget = t2;
+        const key = `${t2.kind}:${t2.gx}:${t2.gz}:${t2.et}:${t2.ok}:${t2.y.toFixed(2)}`;
+        if (key !== ghostKey) {
+          ghostKey = key;
+          if (ghost) world.scene.remove(ghost);
+          ghost = buildStructureMesh(t2.kind, t2.gx, t2.gz, t2.et, t2.y, t2.ok ? ghostOkMat : ghostBadMat, false);
+          world.scene.add(ghost);
+        }
+      }
+    }
 
     // покачивание камеры при ходьбе + разгон поля зрения на бегу
     const movingNow = (Math.abs(inp.mx) > 0.05 || Math.abs(inp.my) > 0.05) && selfState.grounded;
@@ -356,6 +462,9 @@ declare global {
       nodes(): Array<{ id: number; x: number; z: number; kind: string; depleted: boolean }>;
       attack(on: boolean): void;
       forceNight(k: number | null): void;
+      build(on: boolean, kind?: string): void;
+      structures(): number;
+      ghost(): { kind: string; gx: number; gz: number; et: string | null; ok: boolean } | null;
     };
   }
 }
@@ -379,4 +488,10 @@ window.__dbg = {
   })),
   attack: (on: boolean) => { controller.attackHeld = on; },
   forceNight: (k: number | null) => { world.forcedNight = k; },
+  build: (on: boolean, kind?: string) => {
+    setBuildMode(on);
+    if (kind) selectPiece(kind as StructKind);
+  },
+  structures: () => buildState.all.size,
+  ghost: () => ghostTarget,
 };
