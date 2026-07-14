@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ПОЛИГОН-7 · Витрина моделей</title>
+<style>
+  :root { --rust:#e0622d; --paper:#e8e4d8; --fog:#9db3a4; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:#0b0f0d; color:var(--paper); font-family:ui-monospace,Menlo,monospace; overflow:hidden; }
+  #app { display:flex; height:100%; }
+  #side { width:280px; min-width:280px; background:#0e1512; border-right:1px solid #26312a; overflow-y:auto; padding:12px; }
+  #side h1 { font-size:15px; color:var(--rust); letter-spacing:.08em; margin-bottom:4px; }
+  #side .hint { font-size:10px; color:var(--fog); margin-bottom:12px; line-height:1.4; }
+  #side .grp { font-size:11px; color:var(--rust); letter-spacing:.12em; margin:12px 0 6px; }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 9px; background:#141b17; border:1px solid #26312a; border-left:2px solid #35443a; margin-bottom:4px; cursor:pointer; font-size:12px; }
+  .item:hover { border-left-color:var(--rust); }
+  .item.sel { border-left-color:var(--rust); background:#1c2620; }
+  .item .pick { font-size:16px; }
+  .item.picked { border-color:#6fe07a; }
+  .item.picked .pick { color:#6fe07a; }
+  #main { flex:1; position:relative; }
+  #c { display:block; width:100%; height:100%; }
+  #top { position:absolute; top:0; left:0; right:0; padding:10px 14px; background:linear-gradient(#0b0f0dcc,transparent); pointer-events:none; }
+  #top b { color:var(--rust); font-size:16px; }
+  #top .meta { font-size:11px; color:var(--fog); margin-top:3px; }
+  #bottom { position:absolute; bottom:0; left:0; right:0; padding:10px 14px; background:linear-gradient(transparent,#0b0f0dcc); font-size:11px; color:var(--fog); }
+  #chosen { color:#6fe07a; }
+  .btnrow { position:absolute; top:10px; right:14px; display:flex; gap:6px; pointer-events:auto; }
+  .btnrow button { background:#1c2620; border:1px solid #35443a; color:var(--paper); font:inherit; font-size:12px; padding:6px 12px; cursor:pointer; }
+  .btnrow button.on { border-color:var(--rust); color:var(--rust); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>ВИТРИНА МОДЕЛЕЙ</h1>
+    <div class="hint">Тыкай слева — модель встанет рядом с нашим солдатом (масштаб). Крути мышью. Жми «✓» чтобы отметить, что берём. Всё — CC0 (Quaternius / three.js).</div>
+    <div id="list"></div>
+  </div>
+  <div id="main">
+    <canvas id="c"></canvas>
+    <div id="top"><b id="name">—</b><div class="meta" id="meta"></div></div>
+    <div class="btnrow">
+      <button id="btn-soldier" class="on">👤 Солдат</button>
+      <button id="btn-rot" class="on">🔄 Вращение</button>
+      <button id="btn-send" style="border-color:#6fe07a;color:#6fe07a;">✅ Отправить выбор</button>
+    </div>
+    <div id="bottom">Выбрано: <span id="chosen">—</span></div>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.166.1/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.166.1/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const MODELS = [
+  { grp:'Оружие', name:'Топор (survival)', file:'weap_Axe.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Нож (survival)', file:'weap_Knife.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Лук деревянный', file:'weap_Bow.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Копьё', file:'weap_Spear.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Пистолет', file:'weap_Pistol.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Револьвер', file:'weap_Revolver.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Дробовик 1', file:'weap_Shotgun.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Дробовик 2', file:'weap_Shotgun2.glb', kind:'weapon' },
+  { grp:'Оружие', name:'Граната', file:'weap_Grenade.glb', kind:'weapon' },
+  { grp:'Автомат / Снайперка', name:'Автомат AR-1', file:'gun_AR_1.glb', kind:'weapon' },
+  { grp:'Автомат / Снайперка', name:'Автомат AR-3', file:'gun_AR_3.glb', kind:'weapon' },
+  { grp:'Автомат / Снайперка', name:'Автомат AR-5', file:'gun_AR_5.glb', kind:'weapon' },
+  { grp:'Автомат / Снайперка', name:'ПП (SMG)', file:'gun_SMG_1.glb', kind:'weapon' },
+  { grp:'Автомат / Снайперка', name:'Снайперка 1', file:'gun_Sniper_1.glb', kind:'weapon' },
+  { grp:'Автомат / Снайперка', name:'Снайперка 3', file:'gun_Sniper_3.glb', kind:'weapon' },
+  { grp:'Животные', name:'Олень', file:'anim_Deer.glb', kind:'animal' },
+  { grp:'Животные', name:'Олень-самец (Stag)', file:'anim_Stag.glb', kind:'animal' },
+  { grp:'Животные', name:'Лиса', file:'anim_Fox.glb', kind:'animal' },
+  { grp:'Животные', name:'Волк', file:'anim_Wolf.glb', kind:'animal' },
+  { grp:'Животные', name:'Хаски (волк?)', file:'anim_Husky.glb', kind:'animal' },
+  { grp:'Животные', name:'Бык (кабан?)', file:'anim_Bull.glb', kind:'animal' },
+  { grp:'Предметы', name:'Рюкзак', file:'item_Backpack.glb', kind:'item' },
+  { grp:'Предметы', name:'Костёр', file:'item_Bonfire.glb', kind:'item' },
+  { grp:'Предметы', name:'Аптечка', file:'item_FirstAidKit.glb', kind:'item' },
+  { grp:'Предметы', name:'Бинты', file:'item_Bandages.glb', kind:'item' },
+];
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth-280, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#141b17');
+scene.fog = new THREE.Fog('#141b17', 10, 30);
+const camera = new THREE.PerspectiveCamera(45, (innerWidth-280)/innerHeight, 0.1, 100);
+camera.position.set(2.4, 1.8, 3.6);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 1, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight('#cfe3d6', '#20281f', 1.1));
+const sun = new THREE.DirectionalLight('#fff2d8', 1.6); sun.position.set(4,8,5); scene.add(sun);
+const rim = new THREE.DirectionalLight('#7fb4c9', 0.5); rim.position.set(-5,3,-4); scene.add(rim);
+// пол-подиум
+const floor = new THREE.Mesh(new THREE.CylinderGeometry(3.2,3.2,0.1,48), new THREE.MeshStandardMaterial({ color:'#2b352c' }));
+floor.position.y = -0.05; scene.add(floor);
+const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15,0.02,8,48), new THREE.MeshStandardMaterial({ color:'#e0622d' }));
+ring.rotation.x = Math.PI/2; ring.position.y = 0.01; scene.add(ring);
+
+const loader = new GLTFLoader();
+let soldier=null, soldierMixer=null;
+loader.load('models/soldier.glb', (g)=>{
+  soldier = g.scene;
+  const bb = new THREE.Box3().setFromObject(soldier);
+  const s = 1.85/(bb.max.y-bb.min.y); soldier.scale.setScalar(s);
+  soldier.position.set(-1.35, -new THREE.Box3().setFromObject(soldier).min.y, 0);
+  soldier.rotation.y = 0.4;
+  scene.add(soldier);
+  soldierMixer = new THREE.AnimationMixer(soldier);
+  const idle = g.animations.find(c=>/idle/i.test(c.name)) || g.animations[0];
+  if (idle) soldierMixer.clipAction(idle).play();
+});
+
+let current=null, curMixer=null, spin=true, showSoldier=true;
+const clock = new THREE.Clock();
+
+function clearCurrent(){ if(current){ scene.remove(current); current=null; } curMixer=null; }
+
+function showModel(m, el){
+  document.querySelectorAll('.item').forEach(x=>x.classList.remove('sel'));
+  el.classList.add('sel');
+  clearCurrent();
+  document.getElementById('name').textContent = m.name;
+  document.getElementById('meta').textContent = 'загрузка…';
+  loader.load('models/'+m.file, (g)=>{
+    const obj = g.scene;
+    const bb0 = new THREE.Box3().setFromObject(obj);
+    const size = bb0.getSize(new THREE.Vector3());
+    // нормализуем: животные ~ рост, оружие/предметы ~ 0.7м
+    const target = m.kind==='animal' ? 1.3 : 0.7;
+    const s = target/Math.max(size.x,size.y,size.z); obj.scale.setScalar(s);
+    const bb = new THREE.Box3().setFromObject(obj);
+    obj.position.set(0, m.kind==='animal' ? -bb.min.y : (1.0 - (bb.max.y+bb.min.y)/2), 0);
+    scene.add(obj); current = obj;
+    let clips = g.animations.map(c=>c.name).join(', ') || 'нет анимации';
+    if (g.animations.length){ curMixer = new THREE.AnimationMixer(obj);
+      const clip = g.animations.find(c=>/walk|run|idle/i.test(c.name)) || g.animations[0];
+      curMixer.clipAction(clip).play(); }
+    const dim = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
+    document.getElementById('meta').textContent =
+      `размер ~${dim.x.toFixed(2)}×${dim.y.toFixed(2)}×${dim.z.toFixed(2)}м · анимации: ${clips}`;
+  }, undefined, ()=>{ document.getElementById('meta').textContent='ошибка загрузки'; });
+}
+
+// список
+let picked = new Set();
+try { picked = new Set(JSON.parse(localStorage.getItem('p7prev.picks')||'[]')); } catch {}
+const savePicks = () => { localStorage.setItem('p7prev.picks', JSON.stringify([...picked])); document.getElementById('chosen').textContent = picked.size? [...picked].join(' · ') : '—'; };
+const listEl = document.getElementById('list');
+let lastGrp='';
+for (const m of MODELS){
+  if (m.grp!==lastGrp){ lastGrp=m.grp; const h=document.createElement('div'); h.className='grp'; h.textContent=m.grp; listEl.appendChild(h); }
+  const el = document.createElement('div'); el.className='item';
+  el.innerHTML = `<span>${m.name}</span><span class="pick">○</span>`;
+  el.addEventListener('click', (e)=>{ if(e.target.classList.contains('pick')) return; showModel(m, el); });
+  if (picked.has(m.name)) { el.classList.add('picked'); el.querySelector('.pick').textContent='✓'; }
+  el.querySelector('.pick').addEventListener('click', ()=>{
+    if(picked.has(m.name)){ picked.delete(m.name); el.classList.remove('picked'); el.querySelector('.pick').textContent='○'; }
+    else { picked.add(m.name); el.classList.add('picked'); el.querySelector('.pick').textContent='✓'; }
+    savePicks();
+  });
+  listEl.appendChild(el);
+}
+savePicks();
+
+document.getElementById('btn-soldier').addEventListener('click', (e)=>{ showSoldier=!showSoldier; if(soldier)soldier.visible=showSoldier; e.target.classList.toggle('on',showSoldier); });
+document.getElementById('btn-rot').addEventListener('click', (e)=>{ spin=!spin; e.target.classList.toggle('on',spin); });
+document.getElementById('btn-send').addEventListener('click', async (e)=>{
+  try { await fetch('/picks',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify([...picked])});
+    e.target.textContent='✅ Отправлено!'; setTimeout(()=>e.target.textContent='✅ Отправить выбор',1500);
+  } catch { e.target.textContent='⚠ ошибка'; }
+});
+
+addEventListener('resize', ()=>{ renderer.setSize(innerWidth-280,innerHeight); camera.aspect=(innerWidth-280)/innerHeight; camera.updateProjectionMatrix(); });
+
+function loop(){
+  requestAnimationFrame(loop);
+  const dt = clock.getDelta();
+  if (spin && current) current.rotation.y += dt*0.6;
+  ring.rotation.z += dt*0.3;
+  soldierMixer?.update(dt); curMixer?.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+}
+loop();
+// показать первое оружие по старту
+setTimeout(()=>{ const first=document.querySelectorAll('.item')[0]; if(first) first.click(); }, 300);
+</script>
+</body>
+</html>

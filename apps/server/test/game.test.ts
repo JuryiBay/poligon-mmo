@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   WALK_SPEED, RUN_SPEED, nodeMaxHp, NODE_RESPAWN_MS, HARVEST_COOLDOWN_MS,
-  invGet, findSpawn, terrainH, groundAt as groundAtT,
+  invGet, findSpawn, terrainH, groundAt as groundAtT, xpForLevel, WATER_LEVEL,
   type InputCmd,
 } from '@p7/shared';
 import { Game } from '../src/game.js';
@@ -458,6 +458,28 @@ describe('Game', () => {
     expect(died).toBe(true);
   });
 
+  test('животные не заходят в воду: после долгого блуждания все на суше', () => {
+    const g = new Game();
+    g.tickAnimals(0.03, 1000); // спавн
+    // много тиков блуждания без игроков — звери разбредаются
+    for (let i = 0; i < 1500; i++) g.tickAnimals(0.05, 2000 + i * 50);
+    const under = g.snapshotAnimals().filter((a) => terrainH(a.x, a.z) < WATER_LEVEL);
+    expect(under).toHaveLength(0);
+  });
+
+  test('радиация не лечит даже в множестве брони (пол урона)', () => {
+    const g = new Game();
+    const p = g.addPlayer('a', 'Сталкер', 0.5)!;
+    p.state = { ...p.state, x: 0, z: -60 }; // центр РЕАКТОРА (rad-зона)
+    // форсим много слотов (сегодня их 4) — проверяем, что урон не уходит в минус
+    (p as unknown as { gear: Record<string, string> }).gear =
+      { s1: 'x', s2: 'x', s3: 'x', s4: 'x', s5: 'x', s6: 'x', s7: 'x', s8: 'x' };
+    const out = g.tickVitals(1.2, 100_000);
+    const mine = out.find((o) => o.id === 'a');
+    expect(mine?.cause).toBe('радиация');
+    expect(mine!.damage).toBeGreaterThan(0);
+  });
+
   test('верстак: лук без верстака не скрафтить, рядом — можно', () => {
     const g = new Game();
     const p = g.addPlayer('a', 'Мастер', 0.5)!;
@@ -467,6 +489,11 @@ describe('Game', () => {
     expect(g.craft('a', 'spear')).not.toBeNull();    // копьё — без верстака
     expect(g.place('a', 'workbench', 10, 10, null, 1000)).not.toBeNull();
     expect(g.craft('a', 'bow')).not.toBeNull();      // теперь можно
+    // тех-древо: бомбе нужен порох (сначала крафтим порох)
+    expect(g.craft('a', 'bomb')).toBeNull();         // пороха ещё нет
+    expect(g.craft('a', 'gunpowder')).not.toBeNull();
+    expect(g.craft('a', 'gunpowder')).not.toBeNull();
+    expect(g.craft('a', 'gunpowder')).not.toBeNull();
     expect(g.craft('a', 'bomb')).not.toBeNull();
   });
 
@@ -508,6 +535,169 @@ describe('Game', () => {
     expect(g.shoot('a', 11_000)).toBeNull(); // патроны кончились
   });
 
+  test('снайперка: урон 90, бьёт очень далеко, тратит снайп-патрон', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Снайпер', 0.5)!;
+    const v = g.addPlayer('v', 'Цель', 0.5)!;
+    a.inv = { sniper: 1, sniperammo: 1 };
+    g.setTool('a', 'sniper');
+    a.protUntil = 0; v.protUntil = 0;
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: Math.atan2(-0.5, 90), y: 1 };
+    v.state = { ...v.state, x: 0.2, z: -90, y: 1 }; // за пределом лука/револьвера
+    const r = g.shoot('a', 10_000);
+    expect(r).not.toBeNull();
+    expect(r!.outcome!.hp).toBe(10); // 100 − 90
+    expect(g.shoot('a', 12_000)).toBeNull(); // патрон кончился
+  });
+
+  test('навык Рывок: активируется при наличии, кулдаун блокирует повтор', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Бегун', 0.5)!;
+    a.progress = { xp: xpForLevel(1), skills: {} }; // 1 очко
+    expect(g.learn('a', 'sprint')).not.toBeNull();
+    const r = g.useSkill('a', 'sprint', 1000);
+    expect(r).toEqual({ which: 'sprint' });
+    expect(a.sprintUntil).toBeGreaterThan(1000);
+    expect(g.useSkill('a', 'sprint', 1200)).toBeNull(); // кулдаун
+    expect(g.useSkill('b', 'sprint', 1200)).toBeNull(); // нет игрока
+  });
+
+  test('навык Ускорение: множитель 1.9, отдельный кулдаун от Рывка', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Спринтер', 0.5)!;
+    a.progress = { xp: xpForLevel(2), skills: {} }; // 2 очка
+    expect(g.learn('a', 'sprint')).not.toBeNull();
+    expect(g.learn('a', 'dash')).not.toBeNull();
+    expect(g.useSkill('a', 'dash', 1000)).toEqual({ which: 'dash' });
+    expect(a.sprintMul).toBe(1.9);
+    expect(a.sprintUntil).toBe(1000 + 3000);
+    // пока ускорение активно — рывок нельзя (не перезаписывает окно)
+    expect(g.useSkill('a', 'sprint', 1100)).toBeNull();
+    expect(a.sprintMul).toBe(1.9);
+    // после окончания окна ускорения — рывок доступен
+    expect(g.useSkill('a', 'sprint', 4001)).toEqual({ which: 'sprint' });
+    expect(a.sprintMul).toBe(1.5);
+  });
+
+  test('рывок: сервер гасит boost без активного навыка (антихак)', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Читер', 0.5)!;
+    a.state = { ...a.state, x: 0, z: 0, y: 5, grounded: true };
+    a.dtBudget = 1;
+    // boost заявлен, но sprintUntil=0 → сервер гасит, обычная скорость
+    a.queue = [{ seq: 1, mx: 0, my: 1, yaw: 0, pitch: 0, jump: false, run: false, boost: 1.5, dt: 0.05 }];
+    const x0 = a.state.z;
+    g.tick(0.05);
+    const cheatDist = Math.abs(a.state.z - x0);
+    // с активным рывком — быстрее
+    const b = g.addPlayer('b', 'Честный', 0.5)!;
+    b.state = { ...b.state, x: 0, z: 0, y: 5, grounded: true };
+    b.dtBudget = 1;
+    b.sprintUntil = Date.now() + 5000;
+    b.sprintMul = 1.5;
+    b.queue = [{ seq: 1, mx: 0, my: 1, yaw: 0, pitch: 0, jump: false, run: false, boost: 1.5, dt: 0.05 }];
+    const z0 = b.state.z;
+    g.tick(0.05);
+    const boostDist = Math.abs(b.state.z - z0);
+    expect(boostDist).toBeGreaterThan(cheatDist + 0.001);
+  });
+
+  test('граната: тратится при броске, осколки ранят врага рядом с точкой падения', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Гранатомётчик', 0.5)!;
+    const v = g.addPlayer('v', 'Жертва', 0.5)!;
+    a.inv = { grenade: 1 };
+    a.protUntil = 0; v.protUntil = 0;
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: 0, y: 1 };
+    const t = g.throwGrenade('a', 10_000);
+    expect(t).not.toBeNull();
+    expect(invGet(t!.inv, 'grenade')).toBe(0);
+    // жертва оказалась в точке падения гранаты
+    v.state = { ...v.state, x: t!.to.x, y: t!.to.y, z: t!.to.z };
+    // до фитиля — тихо
+    expect(g.tickGrenades(10_500)).toHaveLength(0);
+    // после фитиля — взрыв, жертва получила урон
+    const booms = g.tickGrenades(10_000 + 2500);
+    expect(booms).toHaveLength(1);
+    expect(booms[0].hits.length).toBeGreaterThan(0);
+    expect(v.hp).toBeLessThan(100);
+  });
+
+  test('дымовая завеса: активируется, ставит облако и гасит выстрел сквозь него', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Дымарь', 0.5)!;
+    const v = g.addPlayer('v', 'Цель', 0.5)!;
+    a.progress = { xp: xpForLevel(1), skills: {} };
+    expect(g.learn('a', 'smoke')).not.toBeNull();
+    a.protUntil = 0; v.protUntil = 0;
+    a.inv = { revolver: 1, bullet: 5 };
+    g.setTool('a', 'revolver');
+    // высоко над рельефом, чтобы дым сел на уровень игрока (sy = y+1), не всплыл над лучом
+    a.state = { ...a.state, x: 0, z: 0, yaw: 0, pitch: Math.atan2(-0.5, 30), y: 50 };
+    v.state = { ...v.state, x: 0.2, z: -30, y: 50 };
+    // без дыма — попадание
+    expect(g.shoot('a', 10_000)!.outcome).not.toBeNull();
+    // ставим дым перед собой и стреляем — пуля гаснет
+    const s = g.useSkill('a', 'smoke', 11_000);
+    expect(s!.which).toBe('smoke');
+    expect(typeof s!.until).toBe('number');
+    expect(g.shoot('a', 12_000)!.outcome).toBeNull();
+    // кулдаун не даёт спамить дым
+    expect(g.useSkill('a', 'smoke', 12_500)).toBeNull();
+  });
+
+  test('LOS: стена гасит выстрел до цели (не простреливает базу)', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Стрелок', 0.5)!;
+    const v = g.addPlayer('v', 'Цель', 0.5)!;
+    a.protUntil = 0; v.protUntil = 0;
+    a.inv = { revolver: 1, bullet: 2 };
+    g.setTool('a', 'revolver');
+    a.state = { ...a.state, x: 0, z: 3, yaw: 0, pitch: 0, y: 50 };
+    v.state = { ...v.state, x: 0, z: -5, y: 50 };
+    // без стены — попадание
+    expect(g.shoot('a', 10_000)!.outcome).not.toBeNull();
+    // ставим стену между стрелком и целью
+    g.restoreStructures([{ id: 999, kind: 'wall', gx: 0, gz: 1, et: 'h', y: 50, hp: 250, ownerTag: 'x' }]);
+    // выстрел гаснет об стену
+    expect(g.shoot('a', 12_000)!.outcome).toBeNull();
+  });
+
+  test('дальнобой: убийство зверя из ружья даёт XP', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Охотник', 0.5)!;
+    a.inv = { sniper: 1, sniperammo: 10 };
+    g.setTool('a', 'sniper');
+    g.tickAnimals(0.1, 1000); // заспавнить зверей
+    const an = g.snapshotAnimals()[0];
+    expect(an).toBeTruthy();
+    // встать так, чтобы луч шёл точно в зверя (глаз на высоте тела зверя)
+    a.state = { ...a.state, x: an.x, z: an.z + 3, yaw: 0, pitch: 0, y: an.y + 0.6 - 1.5 };
+    const xp0 = a.progress.xp;
+    for (let i = 0; i < 6; i++) {
+      g.shoot('a', 5000 + i * 1500);
+      if (!g.snapshotAnimals().some((x) => x.id === an.id)) break; // убит
+    }
+    expect(a.progress.xp).toBeGreaterThan(xp0);
+  });
+
+  test('снапшот: оружие в руке (t) и импульс действия (act) для анимации на других', () => {
+    const g = new Game();
+    const a = g.addPlayer('a', 'Актёр', 0.5)!;
+    a.inv = { revolver: 1, bullet: 5 };
+    g.setTool('a', 'revolver');
+    let snap = g.snapshotPlayers().find((p) => p.id === 'a')!;
+    expect(snap.t).toBe('r');          // револьвер
+    expect(snap.act).toBe(false);      // ничего не делал
+    // добыл ноду → импульс действия
+    a.state = { ...a.state, x: 0, z: 0 };
+    a.lastActionAt = Date.now();
+    snap = g.snapshotPlayers().find((p) => p.id === 'a')!;
+    expect(snap.act).toBe(true);
+    g.setTool('a', 'axe');
+    expect(g.snapshotPlayers().find((p) => p.id === 'a')!.t).toBe('a');
+  });
+
   test('жарка: у костра сырое → жареное, вдали — нет; жареное едят первым', () => {
     const g = new Game();
     const p = g.addPlayer('a', 'Повар', 0.5)!;
@@ -517,8 +707,11 @@ describe('Game', () => {
     g.place('a', 'campfire', 10, 10, null, 2000);
     const r = g.cook('a', 5000);
     expect(r).not.toBeNull();
-    expect(r!.inv.meat ?? 0).toBe(0);   // жарится вся пачка разом
-    expect(r!.inv.cookedmeat).toBe(2);
+    expect(r!.inv.meat ?? 0).toBe(1);   // жарит по одному куску за раз
+    expect(r!.inv.cookedmeat).toBe(1);
+    const r2 = g.cook('a', 7000);       // второй кусок (после кулдауна)
+    expect(r2!.inv.meat ?? 0).toBe(0);
+    expect(r2!.inv.cookedmeat).toBe(2);
     // приоритет еды: жареное (+50)
     p.vitals = { ...p.vitals, hunger: 40 };
     const ate = g.eat('a', 10_000)!;

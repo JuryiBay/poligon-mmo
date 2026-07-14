@@ -5,6 +5,8 @@ import type { BuildColliders } from './build.js';
 
 export const WALK_SPEED = 5.2;   // м/с — остров большой, ходим бодро
 export const RUN_SPEED = 8.5;    // м/с
+export const BOOST_SPEED_MUL = 1.5; // базовый множитель рывка (навык «Рывок»)
+export const MAX_BOOST_MUL = 2.0;   // потолок ускорения (антиспидхак)
 export const GRAVITY = 22;       // м/с²
 export const JUMP_VEL = 7.5;     // м/с
 export const EYE_HEIGHT = 1.62;  // камера над ногами, м
@@ -29,6 +31,7 @@ export interface InputCmd {
   pitch: number;
   jump: boolean;
   run: boolean;
+  boost?: number; // множитель ускорения (навыки бега); клиент заявляет, сервер верифицирует
   dt: number;   // секунды
 }
 
@@ -84,7 +87,8 @@ export function simStep(s: PlayerState, c: InputCmd, build?: BuildColliders): Pl
   const len = Math.hypot(mx, my);
   if (len > 1) { mx /= len; my /= len; }
 
-  const speed = c.run ? RUN_SPEED : WALK_SPEED;
+  const boostMul = typeof c.boost === 'number' && c.boost > 1 ? Math.min(c.boost, MAX_BOOST_MUL) : 1;
+  const speed = (c.run ? RUN_SPEED : WALK_SPEED) * boostMul;
   // three.js: yaw=0 смотрит в -Z
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
   const rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -123,6 +127,7 @@ export function isValidCmd(c: unknown): c is InputCmd {
     typeof o.pitch === 'number' && Number.isFinite(o.pitch) &&
     typeof o.jump === 'boolean' &&
     typeof o.run === 'boolean' &&
+    (o.boost === undefined || (typeof o.boost === 'number' && Number.isFinite(o.boost))) &&
     typeof o.dt === 'number' && Number.isFinite(o.dt) && o.dt > 0 && o.dt <= 1
   );
 }

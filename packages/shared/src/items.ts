@@ -1,7 +1,9 @@
 // Предметы, инвентарь, рецепты и характеристики оружия.
 export type ItemId =
-  | 'wood' | 'stone' | 'berries' | 'meat' | 'cookedmeat' | 'hide'
+  | 'wood' | 'stone' | 'berries' | 'meat' | 'cookedmeat' | 'hide' | 'gunpowder'
+  | 'scrap' | 'gears' | 'spring' | 'wire' | 'electronics' | 'cloth'   // скрап старого мира
   | 'spear' | 'bow' | 'arrow' | 'bomb' | 'revolver' | 'bullet'
+  | 'sniper' | 'sniperammo' | 'grenade' | 'rifle'
   | 'hat' | 'jacket' | 'pants' | 'boots';
 
 /** Инвентарь: количество по предметам. Отсутствие ключа = 0. */
@@ -44,13 +46,21 @@ export const RECIPES: Record<string, Recipe> = {
   spear: { cost: { wood: 80, stone: 10 }, out: 'spear', n: 1, label: 'Копьё' },
   bow: { cost: { wood: 200 }, out: 'bow', n: 1, label: 'Лук', bench: true },
   arrow: { cost: { wood: 25, stone: 10 }, out: 'arrow', n: 5, label: 'Стрелы ×5', bench: true },
-  bomb: { cost: { wood: 200, stone: 150 }, out: 'bomb', n: 1, label: 'Сатчель-бомба', bench: true },
-  revolver: { cost: { wood: 100, stone: 250 }, out: 'revolver', n: 1, label: 'Револьвер', bench: true },
-  bullet: { cost: { wood: 20, stone: 60 }, out: 'bullet', n: 5, label: 'Патроны ×5', bench: true },
-  hat: { cost: { hide: 1, wood: 10 }, out: 'hat', n: 1, label: 'Ушанка' },
-  boots: { cost: { hide: 1, wood: 10 }, out: 'boots', n: 1, label: 'Сапоги' },
-  pants: { cost: { hide: 2, wood: 15 }, out: 'pants', n: 1, label: 'Штаны', bench: true },
-  jacket: { cost: { hide: 3, wood: 20 }, out: 'jacket', n: 1, label: 'Ватник', bench: true },
+  bomb: { cost: { wood: 200, gunpowder: 30 }, out: 'bomb', n: 1, label: 'Сатчель-бомба', bench: true },
+  // ── огнестрел: теперь на скрапе старого мира (металлолом/пружины/шестерёнки/электроника) ──
+  revolver: { cost: { wood: 40, scrap: 12, spring: 2, gunpowder: 5 }, out: 'revolver', n: 1, label: 'Револьвер', bench: true },
+  bullet: { cost: { scrap: 3, gunpowder: 5 }, out: 'bullet', n: 5, label: 'Патроны ×5', bench: true },
+  // ── верхушка тех-древа: порох → снайперка/граната ──
+  gunpowder: { cost: { wood: 30, stone: 50 }, out: 'gunpowder', n: 10, label: 'Порох ×10', bench: true },
+  grenade: { cost: { stone: 40, gunpowder: 20 }, out: 'grenade', n: 1, label: 'Граната Ф-1', bench: true },
+  sniper: { cost: { wood: 60, scrap: 50, gears: 8, electronics: 4, spring: 2, gunpowder: 40 }, out: 'sniper', n: 1, label: 'Снайперская винтовка', bench: true },
+  sniperammo: { cost: { scrap: 6, gunpowder: 12 }, out: 'sniperammo', n: 5, label: 'Снайп-патроны ×5', bench: true },
+  rifle: { cost: { wood: 50, scrap: 40, gears: 6, spring: 3, electronics: 2, gunpowder: 30 }, out: 'rifle', n: 1, label: 'Автомат', bench: true },
+  // ── одежда: ткань (ветошь) + шкуры + немного металлолома ──
+  hat: { cost: { hide: 1, cloth: 2 }, out: 'hat', n: 1, label: 'Ушанка' },
+  boots: { cost: { hide: 1, cloth: 2 }, out: 'boots', n: 1, label: 'Сапоги' },
+  pants: { cost: { hide: 2, cloth: 4, scrap: 5 }, out: 'pants', n: 1, label: 'Штаны', bench: true },
+  jacket: { cost: { hide: 3, cloth: 6, scrap: 8 }, out: 'jacket', n: 1, label: 'Ватник', bench: true },
 };
 
 // ── одежда ───────────────────────────────────────
@@ -62,7 +72,7 @@ export const GEAR_WARMTH = 0.22;      // каждый предмет −22% ро
 export const GEAR_PROTECTION = 0.08;  // каждый предмет −8% входящего урона
 
 // ── оружие ───────────────────────────────────────
-export type ToolId = 'axe' | 'spear' | 'bow' | 'revolver';
+export type ToolId = 'axe' | 'spear' | 'bow' | 'revolver' | 'sniper' | 'rifle';
 
 export interface ToolStats {
   damage: number;
@@ -75,10 +85,30 @@ export const TOOLS: Record<ToolId, ToolStats> = {
   spear: { damage: 40, range: 3.1 },
   bow: { damage: 5, range: 1.8 },      // в упор бьют слабо
   revolver: { damage: 8, range: 1.8 }, // рукоятью
+  sniper: { damage: 10, range: 1.9 },  // прикладом
+  rifle: { damage: 12, range: 1.9 },   // прикладом
 };
 
 export const isToolId = (v: unknown): v is ToolId =>
-  v === 'axe' || v === 'spear' || v === 'bow' || v === 'revolver';
+  v === 'axe' || v === 'spear' || v === 'bow' || v === 'revolver' || v === 'sniper' || v === 'rifle';
+
+/** Дальнобойное оружие (hitscan): пуля/стрела. Ключ — инструмент в руках. */
+export interface RangedStats {
+  ammo: 'arrow' | 'bullet' | 'sniperammo';
+  damage: number;
+  maxDist: number;
+  hitRadius: number;
+  cooldownMs: number;
+  auto?: boolean; // полный автоогонь по удержанию
+}
+export const RANGED: Record<'bow' | 'revolver' | 'sniper' | 'rifle', RangedStats> = {
+  bow: { ammo: 'arrow', damage: 40, maxDist: 45, hitRadius: 1.0, cooldownMs: 1000 },
+  revolver: { ammo: 'bullet', damage: 55, maxDist: 60, hitRadius: 0.9, cooldownMs: 600 },
+  sniper: { ammo: 'sniperammo', damage: 90, maxDist: 120, hitRadius: 0.8, cooldownMs: 1400 },
+  rifle: { ammo: 'bullet', damage: 30, maxDist: 85, hitRadius: 0.9, cooldownMs: 135, auto: true },
+};
+export const isRangedTool = (t: ToolId): t is 'bow' | 'revolver' | 'sniper' | 'rifle' =>
+  t === 'bow' || t === 'revolver' || t === 'sniper' || t === 'rifle';
 
 export const ARROW_DAMAGE = 40;
 export const BOW_MAX_DIST = 45;
@@ -91,6 +121,15 @@ export const REVOLVER_COOLDOWN_MS = 600;
 export const SPEAR_THROW_DMG = 60;
 export const SPEAR_THROW_DIST = 28;
 export const SPEAR_THROW_COOLDOWN_MS = 1200;
+
+// ── граната (метаемая, противопехотная) ──────────
+export const GRENADE_FUSE_MS = 2200;      // время до подрыва после броска
+export const GRENADE_DIRECT_DMG = 75;     // прямое попадание по игроку
+export const GRENADE_SPLASH_DMG = 45;     // осколки по площади
+export const GRENADE_SPLASH_RADIUS = 5;   // радиус поражения игроков, м
+export const GRENADE_STRUCT_DMG = 40;     // слабо ломает постройки (это не сатчель)
+export const GRENADE_THROW_DIST = 22;     // дальность броска, м
+export const GRENADE_COOLDOWN_MS = 1200;
 export const FISH_CHANCE = 0.35;
 export const FISH_COOLDOWN_MS = 3000;
 
@@ -110,7 +149,7 @@ export const EAT_COOKED_GAIN = 50;    // жареное у костра — гл
 export const COOK_COOLDOWN_MS = 1500;
 
 // ── животные ─────────────────────────────────────
-export type AnimalKind = 'deer' | 'wolf' | 'bear';
+export type AnimalKind = 'deer' | 'wolf' | 'bear' | 'boar' | 'fox';
 export const DEER_HP = 40;
 export const WOLF_HP = 60;
 export const DEER_MEAT = 5;
@@ -122,6 +161,19 @@ export const BEAR_DMG = 25;
 export const BEAR_AGGRO = 20;
 export const BEAR_MEAT = 10;
 export const BEAR_HIDE = 6;
+// кабан: злой при приближении, крепкий, много мяса
+export const BOAR_HP = 100;
+export const BOAR_DMG = 16;
+export const BOAR_AGGRO = 11;
+export const BOAR_MEAT = 8;
+export const BOAR_HIDE = 3;
+export const BOAR_BITE_RANGE = 1.9;
+export const BOAR_BITE_COOLDOWN_MS = 1500;
+// лиса: мелкая, пугливая, шкурка
+export const FOX_HP = 25;
+export const FOX_MEAT = 2;
+export const FOX_HIDE = 2;
+export const FOX_FLEE_DIST = 12;
 export const DEER_FLEE_DIST = 14;
 export const WOLF_AGGRO_DIST = 16;
 export const WOLF_BITE_RANGE = 1.7;

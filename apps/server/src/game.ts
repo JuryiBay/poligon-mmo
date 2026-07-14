@@ -7,22 +7,27 @@ import {
   BUILD_COST, BUILD_RANGE, BUILD_COOLDOWN_MS,
   PLAYER_MAX_HP, MELEE_ARC_DOT, MELEE_COOLDOWN_MS,
   LOOT_RANGE, BAG_TTL_MS,
-  ARROW_DAMAGE, BOW_MAX_DIST, BOW_HIT_RADIUS, BOW_COOLDOWN_MS,
   HUNGER_PER_SEC, THIRST_PER_SEC, COLD_GAIN_NIGHT, COLD_GAIN_NORTH, COLD_DECAY,
   FIRE_WARM_RADIUS, COLD_DAMAGE_AT, STARVE_DPS, COLD_DPS,
   EAT_BERRIES_GAIN, EAT_MEAT_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH, groundAt,
   ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_HIDE, WOLF_HIDE,
   BEAR_HP, BEAR_DMG, BEAR_AGGRO, BEAR_MEAT, BEAR_HIDE,
+  BOAR_HP, BOAR_DMG, BOAR_AGGRO, BOAR_MEAT, BOAR_HIDE, BOAR_BITE_RANGE, BOAR_BITE_COOLDOWN_MS,
+  FOX_HP, FOX_MEAT, FOX_HIDE, FOX_FLEE_DIST,
   GEAR_SLOT_OF, GEAR_WARMTH, GEAR_PROTECTION,
   DEER_FLEE_DIST, WOLF_AGGRO_DIST,
   WOLF_BITE_RANGE, WOLF_BITE_DMG, WOLF_BITE_COOLDOWN_MS, ANIMAL_RESPAWN_MS,
   BOMB_FUSE_MS, BOMB_DAMAGE, BOMB_SPLASH_DAMAGE, BOMB_SPLASH_RADIUS, BOMB_PLANT_RANGE,
-  REVOLVER_DAMAGE, REVOLVER_MAX_DIST, REVOLVER_HIT_RADIUS, REVOLVER_COOLDOWN_MS,
+  RANGED, isRangedTool,
+  GRENADE_FUSE_MS, GRENADE_DIRECT_DMG, GRENADE_SPLASH_DMG, GRENADE_SPLASH_RADIUS,
+  GRENADE_STRUCT_DMG, GRENADE_THROW_DIST, GRENADE_COOLDOWN_MS,
   SPEAR_THROW_DMG, SPEAR_THROW_DIST, SPEAR_THROW_COOLDOWN_MS, FISH_CHANCE, FISH_COOLDOWN_MS,
   EAT_COOKED_GAIN, COOK_COOLDOWN_MS, FIRE_WARM_RADIUS as COOK_RADIUS,
   DECAY_HP_PER_TICK, MONUMENTS, RADIATION_DPS, CRATE_SPOTS, CRATE_RESPAWN_MS,
   maxHpFor, dmgReduction, harvestMul, coldMul, drainMul, pointsAvailable, levelForXp,
   SKILLS, BERSERK_MS, BERSERK_CD, BERSERK_MUL, HEAL_AMOUNT, HEAL_CD,
+  SPRINT_MS, SPRINT_CD, SPRINT_MUL, DASH_MS, DASH_CD, DASH_MUL,
+  SMOKE_MS, SMOKE_CD, SMOKE_RADIUS, SMOKE_AHEAD,
   XP_HARVEST, XP_CRAFT, XP_BUILD, XP_KILL_PLAYER, XP_ANIMAL,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory, type Placement,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
@@ -32,6 +37,7 @@ import {
 const QUEUE_CAP = 60;           // максимум невыполненных команд в очереди
 const DT_BUDGET_CAP = 0.5;      // сек — потолок «накопленного времени» игрока
 const PALETTE = [0xe0622d, 0x7fb4c9, 0xd8c93a, 0x8fbf6a, 0xc95f8e, 0x9a7ddb, 0x5fc9a7, 0xc9a15f];
+const TOOL_CHAR: Record<ToolId, string> = { axe: 'a', spear: 's', bow: 'w', revolver: 'r', sniper: 'n', rifle: 'k' };
 
 /** Настройки сервера-комнаты: создатель выбирает при создании. */
 export interface GameConfig {
@@ -64,6 +70,9 @@ export interface GamePlayer {
   lastMeleeAt: number;
   lastShotAt: number;
   lastConsumeAt: number;
+  lastEatAt: number;
+  lastCookAt: number;
+  lastDrinkAt: number;
   lastFishAt: number;
   kills: number;
   protUntil: number;       // grace-период: до этого времени PvP-урон не проходит
@@ -74,6 +83,13 @@ export interface GamePlayer {
   berserkUntil: number;
   berserkCdUntil: number;
   healCdUntil: number;
+  sprintUntil: number;
+  sprintCdUntil: number;
+  sprintMul: number;       // множитель активного бега (1.5 рывок / 1.9 ускорение)
+  dashCdUntil: number;
+  smokeCdUntil: number;
+  lastThrowAt: number;     // кулдаун гранаты
+  lastActionAt: number;    // время последнего действия (замах/выстрел/стройка) — для анимации на других
   xpDirty: boolean;
 }
 
@@ -128,6 +144,8 @@ export class Game {
   private animalsSpawned = false;
   private animalRespawns: Array<{ kind: AnimalKind; at: number }> = [];
   private bombs: Array<{ structId: number; at: number; x: number; y: number; z: number }> = [];
+  private grenades: Array<{ at: number; x: number; y: number; z: number; ownerId: string; ownerTag: string }> = [];
+  private smokes: Array<{ x: number; y: number; z: number; until: number }> = [];
   readonly chestStorage = new Map<number, Inventory>();
   /** Инвентари гостей по токену — переживают релог (персистентность на диск — этап 6). */
   private tokenStore = new Map<string, Inventory>();
@@ -158,8 +176,9 @@ export class Game {
     return p.progress;
   }
 
-  /** Активный навык: берсерк / лечение. */
-  useSkill(playerId: string, which: unknown, now: number): { which: string; hp?: number } | null {
+  /** Активный навык: берсерк / лечение / бег / дым. */
+  useSkill(playerId: string, which: unknown, now: number):
+    { which: string; hp?: number; x?: number; y?: number; z?: number; until?: number } | null {
     const p = this.players.get(playerId);
     if (!p || typeof which !== 'string') return null;
     if (which === 'berserk') {
@@ -174,7 +193,70 @@ export class Game {
       p.hp = Math.min(p.maxHp, p.hp + HEAL_AMOUNT);
       return { which: 'heal', hp: p.hp };
     }
+    if (which === 'sprint') {
+      if ((p.progress.skills.sprint ?? 0) < 1 || now < p.sprintCdUntil || now < p.sprintUntil) return null;
+      p.sprintUntil = now + SPRINT_MS;
+      p.sprintCdUntil = now + SPRINT_CD;
+      p.sprintMul = SPRINT_MUL;
+      return { which: 'sprint' };
+    }
+    if (which === 'dash') {
+      if ((p.progress.skills.dash ?? 0) < 1 || now < p.dashCdUntil || now < p.sprintUntil) return null;
+      p.sprintUntil = now + DASH_MS;
+      p.dashCdUntil = now + DASH_CD;
+      p.sprintMul = DASH_MUL;
+      return { which: 'dash' };
+    }
+    if (which === 'smoke') {
+      if ((p.progress.skills.smoke ?? 0) < 1 || now < p.smokeCdUntil) return null;
+      p.smokeCdUntil = now + SMOKE_CD;
+      // облако — перед игроком по взгляду (горизонтально), у земли
+      const fx = -Math.sin(p.state.yaw), fz = -Math.cos(p.state.yaw);
+      const sx = p.state.x + fx * SMOKE_AHEAD;
+      const sz = p.state.z + fz * SMOKE_AHEAD;
+      const sy = Math.max(groundAt(sx, sz, this.build.colliders()), p.state.y) + 1;
+      const until = now + SMOKE_MS;
+      this.smokes = this.smokes.filter((s) => s.until > now);
+      this.smokes.push({ x: sx, y: sy, z: sz, until });
+      return { which: 'smoke', x: sx, y: sy, z: sz, until };
+    }
     return null;
+  }
+
+  /** Ближайшая стена/постройка на пути луча (LOS). t вдоль 3D-направления или null. */
+  private wallBlocksShot(from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxT: number): number | null {
+    const { aabbs } = this.build.colliders();
+    let best: number | null = null;
+    for (const b of aabbs) {
+      // slab-тест в XZ по тому же t, что и 3D-луч
+      let tmin = 0, tmax = maxT, ok = true;
+      const axis = (o: number, d: number, lo: number, hi: number): void => {
+        if (Math.abs(d) < 1e-8) { if (o < lo || o > hi) ok = false; return; }
+        let t1 = (lo - o) / d, t2 = (hi - o) / d;
+        if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) ok = false;
+      };
+      axis(from.x, dir.x, b.minX, b.maxX);
+      if (ok) axis(from.z, dir.z, b.minZ, b.maxZ);
+      if (ok && tmin >= 0.6 && tmin <= maxT && (best === null || tmin < best)) best = tmin;
+    }
+    return best;
+  }
+
+  /** Пересекает ли луч выстрела активное облако дыма (блокирует линию огня). */
+  private smokeBlocksShot(from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxT: number, now: number): number | null {
+    let hitT: number | null = null;
+    for (const s of this.smokes) {
+      if (s.until <= now) continue;
+      const cx = s.x - from.x, cy = s.y - from.y, cz = s.z - from.z;
+      const t = cx * dir.x + cy * dir.y + cz * dir.z;
+      if (t < 0.5 || t > maxT) continue;
+      const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
+      if (Math.sqrt(px * px + py * py + pz * pz) < SMOKE_RADIUS && (hitT === null || t < hitT)) hitT = t;
+    }
+    return hitT;
   }
 
   /** Восстановление построек после рестарта. */
@@ -243,6 +325,9 @@ export class Game {
       lastMeleeAt: 0,
       lastShotAt: 0,
       lastConsumeAt: 0,
+      lastEatAt: 0,
+      lastCookAt: 0,
+      lastDrinkAt: 0,
       lastFishAt: 0,
       kills: 0,
       protUntil: Date.now() + GRACE_MS,
@@ -253,6 +338,13 @@ export class Game {
       berserkUntil: 0,
       berserkCdUntil: 0,
       healCdUntil: 0,
+      sprintUntil: 0,
+      sprintCdUntil: 0,
+      sprintMul: 1,
+      dashCdUntil: 0,
+      smokeCdUntil: 0,
+      lastThrowAt: 0,
+      lastActionAt: 0,
       xpDirty: false,
     };
     player.maxHp = maxHpFor(player.progress.skills);
@@ -310,15 +402,19 @@ export class Game {
    */
   tick(realDt: number): void {
     const colliders = this.build.colliders();
+    const now = Date.now();
     for (const p of this.players.values()) {
       p.dtBudget = Math.min(p.dtBudget + realDt * 1.15, DT_BUDGET_CAP);
       let movedThisTick = false;
+      const allowMul = p.sprintUntil > now ? p.sprintMul : 1; // ускорение активно по серверному таймеру
       while (p.queue.length > 0) {
         const cmd = p.queue[0];
         const cost = Math.min(Math.max(cmd.dt, 0.001), MAX_CMD_DT);
         if (p.dtBudget < cost) break;
         p.dtBudget -= cost;
         p.queue.shift();
+        // антихак: клиент не может ускориться сильнее, чем даёт активный навык
+        if (typeof cmd.boost === 'number' && cmd.boost > 1) cmd.boost = Math.min(cmd.boost, allowMul);
         p.state = simStep(p.state, cmd, colliders);
         p.lastSeq = Math.max(p.lastSeq, cmd.seq);
         if (Math.abs(cmd.mx) > 0.01 || Math.abs(cmd.my) > 0.01) movedThisTick = true;
@@ -340,6 +436,7 @@ export class Game {
     if (dist > HARVEST_RANGE) return null;
 
     p.lastHitAt = now;
+    p.lastActionAt = now;
     node.hp -= 1;
     const y = nodeYield(pl.kind);
     p.inv = invAdd(p.inv, y.res, Math.round(y.amount * this.config.resMul * harvestMul(p.progress.skills)));
@@ -386,6 +483,7 @@ export class Game {
     }
 
     p.lastBuildAt = now;
+    p.lastActionAt = now;
     p.inv = applyCost(p.inv, cost);
     const s: Structure = {
       id: ++this.structSeq, kind: kind as StructKind, gx, gz,
@@ -452,6 +550,7 @@ export class Game {
     if (!a) return null;
     if (now - a.lastMeleeAt < MELEE_COOLDOWN_MS) return null;
     a.lastMeleeAt = now;
+    a.lastActionAt = now;
 
     const stats = TOOLS[a.tool];
     const bers = now < a.berserkUntil ? BERSERK_MUL : 1;
@@ -473,7 +572,7 @@ export class Game {
       if (animalId === null) return null;
       const r = this.damageAnimal(animalId, stats.damage * bers, now);
       if (!r) return null;
-      if (r.died) this.addXp(a, XP_ANIMAL[r.name === 'Олень' ? 'deer' : r.name === 'МЕДВЕДЬ' ? 'bear' : 'wolf'] ?? 12);
+      this.awardAnimalXp(a, r);
       return {
         victimId: `animal:${animalId}`, victimName: r.name,
         hp: 0, died: r.died, bag: r.bag, respawn: null,
@@ -491,16 +590,17 @@ export class Game {
     | null {
     const a = this.players.get(shooterId);
     if (!a) return null;
-    if (a.tool !== 'bow' && a.tool !== 'revolver') return null;
-    const gun = a.tool === 'revolver';
-    const ammo = gun ? 'bullet' as const : 'arrow' as const;
+    if (!isRangedTool(a.tool)) return null;
+    const stats = RANGED[a.tool];
+    const ammo = stats.ammo;
     if (invGet(a.inv, ammo) <= 0) return null;
-    if (now - a.lastShotAt < (gun ? REVOLVER_COOLDOWN_MS : BOW_COOLDOWN_MS)) return null;
+    if (now - a.lastShotAt < stats.cooldownMs) return null;
     a.lastShotAt = now;
+    a.lastActionAt = now;
     a.inv = invAdd(a.inv, ammo, -1);
-    const maxDist = gun ? REVOLVER_MAX_DIST : BOW_MAX_DIST;
-    const hitR = gun ? REVOLVER_HIT_RADIUS : BOW_HIT_RADIUS;
-    const dmg = gun ? REVOLVER_DAMAGE : ARROW_DAMAGE;
+    const maxDist = stats.maxDist;
+    const hitR = stats.hitRadius;
+    const dmg = stats.damage;
 
     const { yaw, pitch } = a.state;
     const dir = {
@@ -541,6 +641,17 @@ export class Game {
       if (t !== null && t < bestT) { bestT = t; victim = null; animalHit = an; }
     }
 
+    // стена или дым рвут линию огня: если ближе цели — пуля гаснет там
+    const smokeT = this.smokeBlocksShot(from, dir, bestT, now);
+    const wallT = this.wallBlocksShot(from, dir, bestT);
+    const blockT = [smokeT, wallT].filter((v): v is number => v !== null).sort((x, y) => x - y)[0];
+    if (blockT !== undefined && blockT < bestT) {
+      return {
+        outcome: null, from, head: false,
+        to: { x: from.x + dir.x * blockT, y: from.y + dir.y * blockT, z: from.z + dir.z * blockT },
+      };
+    }
+
     const to = victim
       ? { x: victim.state.x, y: victim.state.y + 1.0, z: victim.state.z }
       : animalHit
@@ -552,7 +663,7 @@ export class Game {
       outcome = this.pvpDamage(a, victim, dmg * (head ? 2 : 1), now);
     } else if (animalHit) {
       const r = this.damageAnimal(animalHit.id, dmg, now);
-      if (r) outcome = { victimId: `animal:${animalHit.id}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
+      if (r) { this.awardAnimalXp(a, r); outcome = { victimId: `animal:${animalHit.id}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null }; }
     }
     return { outcome, from, to, head };
   }
@@ -566,6 +677,7 @@ export class Game {
     if (invGet(a.inv, 'spear') <= 0) return null;
     if (now - a.lastShotAt < SPEAR_THROW_COOLDOWN_MS) return null;
     a.lastShotAt = now;
+    a.lastActionAt = now;
     a.inv = invAdd(a.inv, 'spear', -1);
     if (invGet(a.inv, 'spear') <= 0) a.tool = 'axe'; // копьё улетело — в руках топор
 
@@ -596,6 +708,11 @@ export class Game {
       const t = ray(an.x, an.y + 0.6, an.z);
       if (t !== null && t < bestT) { bestT = t; victim = null; animalHit = an.id; }
     }
+    // стена/дым на пути — копьё втыкается в них, до цели не долетает
+    const spSmokeT = this.smokeBlocksShot(from, dir, bestT, now);
+    const spWallT = this.wallBlocksShot(from, dir, bestT);
+    const spBlock = [spSmokeT, spWallT].filter((v): v is number => v !== null).sort((x, y) => x - y)[0];
+    if (spBlock !== undefined && spBlock < bestT) { bestT = spBlock; victim = null; animalHit = null; }
     const lx = from.x + dir.x * bestT;
     const lz = from.z + dir.z * bestT;
     const ly = Math.max(groundAt(lx, lz, this.build.colliders()), 0.35);
@@ -603,7 +720,7 @@ export class Game {
     if (victim) outcome = this.pvpDamage(a, victim, SPEAR_THROW_DMG, now);
     else if (animalHit !== null) {
       const r = this.damageAnimal(animalHit, SPEAR_THROW_DMG, now);
-      if (r) outcome = { victimId: `animal:${animalHit}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null };
+      if (r) { this.awardAnimalXp(a, r); outcome = { victimId: `animal:${animalHit}`, victimName: r.name, hp: 0, died: r.died, bag: r.bag, respawn: null }; }
     }
     // копьё воткнулось — лежит мешком
     const bag: LootBag = { id: ++this.bagSeq, x: lx, y: ly, z: lz, inv: { spear: 1 } };
@@ -634,6 +751,21 @@ export class Game {
     p.inv = invAdd(applyCost(p.inv, r.cost), r.out, r.n);
     this.addXp(p, XP_CRAFT);
     return { inv: p.inv, label: r.label };
+  }
+
+  /** DEV: выдать всё оружие/патроны/ресурсы/шмот и надеть экипировку (для визуальной проверки). */
+  devGiveAll(playerId: string): { inv: Inventory; gear: string[] } | null {
+    const p = this.players.get(playerId);
+    if (!p) return null;
+    p.inv = {
+      wood: 5000, stone: 5000, berries: 50, meat: 50, cookedmeat: 50, hide: 100, gunpowder: 500,
+      scrap: 500, gears: 100, spring: 100, wire: 100, electronics: 100, cloth: 500,
+      spear: 5, bow: 1, arrow: 100, bomb: 10, revolver: 1, bullet: 300,
+      sniper: 1, sniperammo: 100, grenade: 20, rifle: 1,
+      hat: 1, jacket: 1, pants: 1, boots: 1,
+    };
+    p.gear = { head: 'hat', body: 'jacket', legs: 'pants', feet: 'boots' };
+    return { inv: p.inv, gear: Object.values(p.gear) as string[] };
   }
 
   /** Надеть/снять одежду (переключатель). */
@@ -682,13 +814,13 @@ export class Game {
   eat(playerId: string, now: number): { inv: Inventory; vitals: Vitals } | null {
     const p = this.players.get(playerId);
     if (!p) return null;
-    if (now - p.lastConsumeAt < 700) return null;
+    if (now - p.lastEatAt < 700) return null;
     const menu: Array<[ 'cookedmeat' | 'berries' | 'meat', number ]> = [
       ['cookedmeat', EAT_COOKED_GAIN], ['berries', EAT_BERRIES_GAIN], ['meat', EAT_MEAT_GAIN],
     ];
     const dish = menu.find(([item]) => invGet(p.inv, item) > 0);
     if (!dish) return null;
-    p.lastConsumeAt = now;
+    p.lastEatAt = now;
     p.inv = invAdd(p.inv, dish[0], -1);
     p.vitals = { ...p.vitals, hunger: Math.min(100, p.vitals.hunger + dish[1]) };
     return { inv: p.inv, vitals: p.vitals };
@@ -698,13 +830,12 @@ export class Game {
   cook(playerId: string, now: number): { inv: Inventory } | null {
     const p = this.players.get(playerId);
     if (!p || invGet(p.inv, 'meat') <= 0) return null;
-    if (now - p.lastConsumeAt < COOK_COOLDOWN_MS) return null;
+    if (now - p.lastCookAt < COOK_COOLDOWN_MS) return null;
     const nearFire = this.build.firePositions().some((f) =>
       Math.hypot(f.x - p.state.x, f.z - p.state.z) <= COOK_RADIUS);
     if (!nearFire) return null;
-    p.lastConsumeAt = now;
-    const n = invGet(p.inv, 'meat');
-    p.inv = invAdd(invAdd(p.inv, 'meat', -n), 'cookedmeat', n);
+    p.lastCookAt = now;
+    p.inv = invAdd(invAdd(p.inv, 'meat', -1), 'cookedmeat', 1); // по одному куску за раз
     return { inv: p.inv };
   }
 
@@ -712,9 +843,9 @@ export class Game {
   drink(playerId: string, now: number): Vitals | null {
     const p = this.players.get(playerId);
     if (!p) return null;
-    if (now - p.lastConsumeAt < 700) return null;
+    if (now - p.lastDrinkAt < 700) return null;
     if (terrainH(p.state.x, p.state.z) > WATER_LEVEL + 0.35) return null;
-    p.lastConsumeAt = now;
+    p.lastDrinkAt = now;
     p.vitals = { ...p.vitals, thirst: Math.min(100, p.vitals.thirst + DRINK_GAIN) };
     return p.vitals;
   }
@@ -757,7 +888,9 @@ export class Game {
       for (const m of MONUMENTS) {
         if (m.rad && Math.hypot(p.state.x - m.x, p.state.z - m.z) < m.r) {
           const gearN = Object.keys(p.gear).length;
-          damage += RADIATION_DPS * step * (1 - 0.15 * gearN);
+          // броня режет радиацию, но не может её обнулить/обратить в лечение (пол 30%)
+          const shield = Math.max(0.3, 1 - 0.15 * gearN);
+          damage += RADIATION_DPS * step * shield;
           cause = 'радиация';
         }
       }
@@ -947,6 +1080,7 @@ export class Game {
     const c = structureCenter(st.kind, st.gx, st.gz, st.et);
     if (Math.hypot(c.x - p.state.x, c.z - p.state.z) > 3.6) return null;
     p.lastMeleeAt = now;
+    p.lastActionAt = now;
     const max = structMaxHp(st.kind);
     // своя постройка + топор = РЕМОНТ (5 дерева → +25 прочности)
     if (st.ownerTag === p.tag && p.tool === 'axe' && st.hp < max) {
@@ -973,7 +1107,8 @@ export class Game {
       if (y < 1.2) continue;
       this.animals.set(++this.animalSeq, {
         id: this.animalSeq, kind, x, y, z, yaw: a,
-        hp: kind === 'deer' ? DEER_HP : kind === 'bear' ? BEAR_HP : WOLF_HP,
+        hp: kind === 'deer' ? DEER_HP : kind === 'bear' ? BEAR_HP
+          : kind === 'boar' ? BOAR_HP : kind === 'fox' ? FOX_HP : WOLF_HP,
         dirX: 0, dirZ: 0, wanderT: 0, lastBiteAt: 0,
       });
       return;
@@ -985,9 +1120,11 @@ export class Game {
     if (!this.animalsSpawned) {
       this.animalsSpawned = true;
       const m = this.config.animalMul;
-      for (let i = 0; i < Math.round(14 * m); i++) this.spawnAnimal('deer');
-      for (let i = 0; i < Math.round(9 * m); i++) this.spawnAnimal('wolf');
-      for (let i = 0; i < Math.round(3 * m); i++) this.spawnAnimal('bear');
+      for (let i = 0; i < Math.round(22 * m); i++) this.spawnAnimal('deer');
+      for (let i = 0; i < Math.round(14 * m); i++) this.spawnAnimal('wolf');
+      for (let i = 0; i < Math.round(5 * m); i++) this.spawnAnimal('bear');
+      for (let i = 0; i < Math.round(10 * m); i++) this.spawnAnimal('boar');
+      for (let i = 0; i < Math.round(12 * m); i++) this.spawnAnimal('fox');
     }
     const bites: Array<{ victimId: string; outcome: DamageOutcome }> = [];
     const colliders = this.build.colliders();
@@ -995,15 +1132,31 @@ export class Game {
       let nearest: GamePlayer | null = null;
       let nd = 1e9;
       for (const p of this.players.values()) {
+        if (p.disconnected || p.protUntil > now) continue; // не трогаем оффлайн и под защитой новичка
         const d = Math.hypot(p.state.x - a.x, p.state.z - a.z);
         if (d < nd) { nd = d; nearest = p; }
       }
-      let speed = a.kind === 'deer' ? 1.3 : a.kind === 'bear' ? 0.9 : 1.1;
+      let speed = a.kind === 'deer' ? 1.3 : a.kind === 'bear' ? 0.9
+        : a.kind === 'boar' ? 1.0 : a.kind === 'fox' ? 1.5 : 1.1;
       if (a.kind === 'deer' && nearest && nd < DEER_FLEE_DIST) {
         const inv = 1 / Math.max(nd, 0.01);
         a.dirX = (a.x - nearest.state.x) * inv;
         a.dirZ = (a.z - nearest.state.z) * inv;
         speed = 6.5;
+      } else if (a.kind === 'fox' && nearest && nd < FOX_FLEE_DIST) {
+        const inv = 1 / Math.max(nd, 0.01);
+        a.dirX = (a.x - nearest.state.x) * inv;
+        a.dirZ = (a.z - nearest.state.z) * inv;
+        speed = 7;
+      } else if (a.kind === 'boar' && nearest && nd < BOAR_AGGRO) {
+        const inv2 = 1 / Math.max(nd, 0.01);
+        a.dirX = (nearest.state.x - a.x) * inv2;
+        a.dirZ = (nearest.state.z - a.z) * inv2;
+        speed = 5.0;
+        if (nd < BOAR_BITE_RANGE && now - a.lastBiteAt > BOAR_BITE_COOLDOWN_MS) {
+          a.lastBiteAt = now;
+          bites.push({ victimId: nearest.id, outcome: this.applyDamage(nearest, BOAR_DMG, now) });
+        }
       } else if (a.kind === 'bear' && nearest && nd < BEAR_AGGRO) {
         const inv2 = 1 / Math.max(nd, 0.01);
         a.dirX = (nearest.state.x - a.x) * inv2;
@@ -1035,6 +1188,12 @@ export class Game {
       let nz = a.z + a.dirZ * speed * dt;
       const rr = Math.hypot(nx, nz);
       if (rr > ISLAND_RADIUS - 15) { a.dirX = -nx / rr; a.dirZ = -nz / rr; nx = a.x; nz = a.z; }
+      // не заходить в воду: рельеф под новой точкой ниже уровня воды — развернуться от берега
+      if (terrainH(nx, nz) < WATER_LEVEL + 0.3) {
+        a.dirX = -a.dirX; a.dirZ = -a.dirZ;
+        nx = a.x; nz = a.z;
+        a.wanderT = Math.min(a.wanderT, 0.15); // скоро выбрать новое направление
+      }
       a.x = nx; a.z = nz;
       a.y = groundAt(nx, nz, colliders);
       if (Math.abs(a.dirX) + Math.abs(a.dirZ) > 0.01) a.yaw = Math.atan2(-a.dirX, -a.dirZ);
@@ -1058,23 +1217,30 @@ export class Game {
 
   /** Урон животному; смерть — мясо мешком и таймер возрождения. */
   damageAnimal(id: number, dmg: number, now: number):
-    { name: string; died: boolean; bag: LootBag | null } | null {
+    { name: string; kind: AnimalKind; died: boolean; bag: LootBag | null } | null {
     const a = this.animals.get(id);
     if (!a) return null;
     a.hp -= dmg;
-    const name = a.kind === 'deer' ? 'Олень' : a.kind === 'bear' ? 'МЕДВЕДЬ' : 'Волк';
-    if (a.hp > 0) return { name, died: false, bag: null };
+    const name = a.kind === 'deer' ? 'Олень' : a.kind === 'bear' ? 'МЕДВЕДЬ'
+      : a.kind === 'boar' ? 'Кабан' : a.kind === 'fox' ? 'Лиса' : 'Волк';
+    if (a.hp > 0) return { name, kind: a.kind, died: false, bag: null };
+    const meat = a.kind === 'deer' ? DEER_MEAT : a.kind === 'bear' ? BEAR_MEAT
+      : a.kind === 'boar' ? BOAR_MEAT : a.kind === 'fox' ? FOX_MEAT : WOLF_MEAT;
+    const hideN = a.kind === 'deer' ? DEER_HIDE : a.kind === 'bear' ? BEAR_HIDE
+      : a.kind === 'boar' ? BOAR_HIDE : a.kind === 'fox' ? FOX_HIDE : WOLF_HIDE;
     const bag: LootBag = {
       id: ++this.bagSeq, x: a.x, y: a.y, z: a.z,
-      inv: {
-        meat: a.kind === 'deer' ? DEER_MEAT : a.kind === 'bear' ? BEAR_MEAT : WOLF_MEAT,
-        hide: a.kind === 'deer' ? DEER_HIDE : a.kind === 'bear' ? BEAR_HIDE : WOLF_HIDE,
-      },
+      inv: { meat, hide: hideN },
     };
     this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
     this.animals.delete(id);
     this.animalRespawns.push({ kind: a.kind, at: now + ANIMAL_RESPAWN_MS });
-    return { name, died: true, bag };
+    return { name, kind: a.kind, died: true, bag };
+  }
+
+  /** Начислить опыт за убитое животное (единая точка для всех видов оружия). */
+  private awardAnimalXp(attacker: GamePlayer, r: { kind: AnimalKind; died: boolean } | null): void {
+    if (r && r.died) this.addXp(attacker, XP_ANIMAL[r.kind] ?? 12);
   }
 
   /** Ближайшее животное в конусе удара. */
@@ -1138,6 +1304,79 @@ export class Game {
     return out;
   }
 
+  /** Метнуть гранату: летит по взгляду, падает и взрывается через фитиль. */
+  throwGrenade(playerId: string, now: number):
+    { inv: Inventory; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; at: number } | null {
+    const p = this.players.get(playerId);
+    if (!p || invGet(p.inv, 'grenade') <= 0) return null;
+    if (now - p.lastThrowAt < GRENADE_COOLDOWN_MS) return null;
+    p.lastThrowAt = now;
+    p.lastActionAt = now;
+    p.protUntil = 0; // бросок — это атака
+    p.inv = invAdd(p.inv, 'grenade', -1);
+
+    const { yaw, pitch } = p.state;
+    const dir = {
+      x: -Math.sin(yaw) * Math.cos(pitch),
+      y: Math.sin(pitch),
+      z: -Math.cos(yaw) * Math.cos(pitch),
+    };
+    const from = { x: p.state.x, y: p.state.y + 1.5, z: p.state.z };
+    // точка падения: по взгляду, но упираемся в первую стену на пути
+    let dist = GRENADE_THROW_DIST;
+    for (const st of this.build.all.values()) {
+      const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+      const cx = c.x - from.x, cz = c.z - from.z;
+      const t = cx * dir.x + cz * dir.z;
+      if (t < 0.5 || t > dist) continue;
+      const px = cx - dir.x * t, pz = cz - dir.z * t;
+      if (Math.sqrt(px * px + pz * pz) < 1.4) dist = t;
+    }
+    const lx = from.x + dir.x * dist;
+    const lz = from.z + dir.z * dist;
+    const ly = Math.max(groundAt(lx, lz, this.build.colliders()), 0.35);
+    const at = now + GRENADE_FUSE_MS;
+    this.grenades.push({ at, x: lx, y: ly, z: lz, ownerId: playerId, ownerTag: p.tag });
+    return { inv: p.inv, from, to: { x: lx, y: ly + 0.5, z: lz }, at };
+  }
+
+  /** Сработавшие гранаты: осколки по игрокам (по площади) + слабый урон постройкам. */
+  tickGrenades(now: number):
+    Array<{ x: number; y: number; z: number; ownerId: string; gone: number[];
+            hurt: Array<{ id: number; hp: number; max: number }>;
+            hits: DamageOutcome[] }> {
+    const due = this.grenades.filter((g) => g.at <= now);
+    if (due.length === 0) return [];
+    this.grenades = this.grenades.filter((g) => g.at > now);
+    const out = [];
+    for (const g of due) {
+      const gone: number[] = [];
+      const hurt: Array<{ id: number; hp: number; max: number }> = [];
+      const hits: DamageOutcome[] = [];
+      // игроки по площади (свою команду и защищённых не задевает)
+      for (const v of this.players.values()) {
+        if (g.ownerTag && v.tag === g.ownerTag) continue;
+        if (v.protUntil > now) continue;
+        const d = Math.hypot(v.state.x - g.x, v.state.z - g.z);
+        if (d > GRENADE_SPLASH_RADIUS || Math.abs(v.state.y - g.y) > 3) continue;
+        const dmg = d < 1.5 ? GRENADE_DIRECT_DMG : GRENADE_SPLASH_DMG * (1 - d / GRENADE_SPLASH_RADIUS);
+        const res = this.applyDamage(v, dmg, now);
+        if (res.died) { const owner = this.players.get(g.ownerId); if (owner) this.addXp(owner, XP_KILL_PLAYER); }
+        hits.push(res);
+      }
+      // постройки: слабо (граната — не сатчель)
+      for (const st of Array.from(this.build.all.values())) {
+        const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+        if (Math.hypot(c.x - g.x, c.z - g.z) > GRENADE_SPLASH_RADIUS) continue;
+        st.hp = Math.max(0, st.hp - GRENADE_STRUCT_DMG);
+        if (st.hp <= 0) { this.build.remove(st.id); gone.push(st.id); }
+        else hurt.push({ id: st.id, hp: st.hp, max: structMaxHp(st.kind) });
+      }
+      out.push({ x: g.x, y: g.y, z: g.z, ownerId: g.ownerId, gone, hurt, hits });
+    }
+    return out;
+  }
+
   /** Вернуть id нод, возродившихся к моменту now. */
   tickRespawns(now: number): number[] {
     const up: number[] = [];
@@ -1176,6 +1415,8 @@ export class Game {
         moving: p.moving,
         prot: p.protUntil > nowMs,
         g: (p.gear.head ? 'h' : '') + (p.gear.body ? 'j' : '') + (p.gear.legs ? 'p' : '') + (p.gear.feet ? 'b' : ''),
+        t: TOOL_CHAR[p.tool],
+        act: nowMs - p.lastActionAt < 260,
       });
     }
     return out;

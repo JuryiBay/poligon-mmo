@@ -4,9 +4,10 @@ import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
   BuildState, BUILD_COST, CELL, groundAt, terrainH,
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
-  invGet, hasCost, TOOLS, RECIPES, BOW_COOLDOWN_MS, REVOLVER_COOLDOWN_MS, FIRE_WARM_RADIUS,
+  invGet, hasCost, TOOLS, RECIPES, RANGED, isRangedTool, FIRE_WARM_RADIUS,
   tokenTag, structureCenter, WORLD_RADIUS, MONUMENTS,
-  SKILLS, levelForXp, pointsAvailable, xpForLevel, type Skills,
+  SKILLS, levelForXp, pointsAvailable, xpForLevel, boostMulFor, boostMsFor, WIPE_PERIOD_MS,
+  BERSERK_CD, HEAL_CD, SPRINT_CD, DASH_CD, SMOKE_CD, type Skills,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
@@ -14,19 +15,28 @@ import { World, nightK } from './scene/world.js';
 import { RemotePlayers } from './scene/players.js';
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Animals } from './scene/animals.js';
+import { SmokeField } from './scene/smoke.js';
+import { loadWeapon, cloneWeapon } from './scene/weapons.js';
 import { disposeObject } from './scene/dispose.js';
 import { Controller } from './input.js';
 import { Net } from './net.js';
 import { initAudio, sfx } from './sound.js';
+import { t, getLang, setLang, applyI18n } from './i18n.js';
 
 // единый адаптивный тулбар: собираем разбросанные кнопки в flex-ряд (иначе на телефоне уезжали за край)
 (() => {
   const bar = document.createElement('div');
   bar.id = 'toolbar';
   document.getElementById('hud')!.appendChild(bar);
-  for (const bid of ['btn-top', 'btn-inv', 'btn-map', 'btn-craft', 'btn-build', 'btn-set']) {
+  // btn-skills был на right:900px (за краем на телефоне) — тащим в тулбар и сбрасываем абсолют
+  for (const bid of ['btn-skills', 'btn-top', 'btn-inv', 'btn-map', 'btn-craft', 'btn-build', 'btn-set']) {
     const b = document.getElementById(bid);
-    if (b) bar.appendChild(b);
+    if (b) {
+      b.style.position = 'static';
+      b.style.right = 'auto';
+      b.style.top = 'auto';
+      bar.appendChild(b);
+    }
   }
 })();
 
@@ -38,6 +48,21 @@ const teamEl = document.getElementById('team') as HTMLInputElement;
 const toastEl = document.getElementById('toast') as HTMLElement;
 
 const controller = new Controller(canvas);
+
+// ландшафтная ориентация: на телефоне с джойстиком играем горизонтально
+function checkOrientation(): void {
+  const portrait = window.innerHeight > window.innerWidth;
+  document.body.classList.toggle('portrait-lock', controller.isTouch && portrait);
+}
+window.addEventListener('resize', checkOrientation);
+window.addEventListener('orientationchange', checkOrientation);
+checkOrientation();
+// попытка залочить ландшафт (работает во fullscreen/PWA/Telegram)
+try {
+  const so = (screen as unknown as { orientation?: { lock?: (o: string) => Promise<void> } }).orientation;
+  so?.lock?.('landscape').catch(() => { /* браузер не разрешил — оверлей подскажет повернуть */ });
+} catch { /* нет API */ }
+
 const LOW_Q = localStorage.getItem('p7.lowq') === '1';
 const shadows = !controller.isTouch && !LOW_Q;
 
@@ -52,6 +77,26 @@ if (shadows) {
 const world = new World(shadows, LOW_Q);
 const remotes = new RemotePlayers(world.scene, shadows);
 const animalsView = new Animals(world.scene);
+const smokeField = new SmokeField(world.scene);
+
+// онбординг: 3D-маркер над ближайшей сосной («руби дерево» — первый шаг)
+const onboardMarker = (() => {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const ctx = cv.getContext('2d')!;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,.9)'; ctx.shadowBlur = 8;
+  ctx.fillStyle = '#ffdd55'; ctx.font = '700 40px ui-monospace, monospace'; ctx.fillText('🪓 РУБИ', 128, 46);
+  ctx.fillStyle = '#e8e4d8'; ctx.font = '700 26px ui-monospace, monospace'; ctx.fillText('дерево', 128, 88);
+  const tex = new THREE.CanvasTexture(cv);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sp.scale.set(4.4, 2.2, 1);
+  sp.visible = false;
+  sp.renderOrder = 999;
+  world.scene.add(sp);
+  return sp;
+})();
+let onboardTargetId = -1;
+let lastOnboardScan = 0;
 const camera = new THREE.PerspectiveCamera(75, 2, 0.08, 1800);
 camera.rotation.order = 'YXZ';
 world.scene.add(camera);
@@ -96,23 +141,55 @@ const spearMesh = (() => {
   return g;
 })();
 
-// лук от первого лица
+// лук от первого лица: гладкая изогнутая дуга + рукоять + тетива + нок-стрела
+let bowStringGeo: THREE.BufferGeometry;
+let bowArrow: THREE.Group;
+const BOW_TIP_TOP = new THREE.Vector3(0.085, 0.46, 0);
+const BOW_TIP_BOT = new THREE.Vector3(0.085, -0.46, 0);
 const bowMesh = (() => {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: '#6d5233', flatShading: true });
-  const seg = (y: number, rz: number) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 5), mat);
-    m.position.y = y;
-    m.rotation.z = rz;
-    return m;
-  };
-  g.add(seg(0, 0), seg(0.3, 0.5), seg(-0.3, -0.5));
-  const stringGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(0.14, 0.42, 0), new THREE.Vector3(0.14, -0.42, 0),
+  const wood = new THREE.MeshStandardMaterial({ color: '#7a5630', flatShading: true, roughness: 0.85 });
+  // изгиб плеча лука (рекурв): гладкая труба по кривой
+  const curve = new THREE.CatmullRomCurve3([
+    BOW_TIP_TOP.clone(),
+    new THREE.Vector3(-0.02, 0.24, 0),
+    new THREE.Vector3(-0.055, 0, 0),
+    new THREE.Vector3(-0.02, -0.24, 0),
+    BOW_TIP_BOT.clone(),
   ]);
-  g.add(new THREE.Line(stringGeo, new THREE.LineBasicMaterial({ color: '#d9d2c0' })));
-  g.position.set(0.3, -0.18, -0.55);
-  g.rotation.set(0, -0.35, 0);
+  const limb = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.017, 7, false), wood);
+  limb.castShadow = false;
+  g.add(limb);
+  // обмотанная рукоять
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.17, 0.05),
+    new THREE.MeshStandardMaterial({ color: '#3f2e1c', flatShading: true }));
+  grip.position.set(-0.05, 0, 0);
+  g.add(grip);
+  // тетива (соединяет кончики через точку нока) — геометрия обновляется при натяге
+  bowStringGeo = new THREE.BufferGeometry().setFromPoints([BOW_TIP_TOP.clone(), new THREE.Vector3(0.085, 0, 0), BOW_TIP_BOT.clone()]);
+  g.add(new THREE.Line(bowStringGeo, new THREE.LineBasicMaterial({ color: '#efe7d2' })));
+  // стрела на тетиве
+  bowArrow = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.62, 5),
+    new THREE.MeshStandardMaterial({ color: '#c8b48a', flatShading: true }));
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.z = -0.28;
+  bowArrow.add(shaft);
+  const ahead = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.06, 4),
+    new THREE.MeshStandardMaterial({ color: '#9aa0a0', flatShading: true, metalness: 0.6 }));
+  ahead.rotation.x = -Math.PI / 2;
+  ahead.position.z = -0.6;
+  bowArrow.add(ahead);
+  for (const s of [-1, 1]) { // оперение
+    const f = new THREE.Mesh(new THREE.BoxGeometry(0.001, 0.03, 0.06),
+      new THREE.MeshStandardMaterial({ color: '#b5462f', flatShading: true }));
+    f.position.set(s * 0.012, 0, 0.02);
+    bowArrow.add(f);
+  }
+  bowArrow.position.set(0.085, 0, 0);
+  g.add(bowArrow);
+  g.position.set(0.24, -0.2, -0.5);
+  g.rotation.set(0, -0.22, 0);
   g.visible = false;
   camera.add(g);
   return g;
@@ -140,6 +217,94 @@ const revolverMesh = (() => {
   return g;
 })();
 
+// снайперская винтовка от первого лица (длинный ствол + оптика)
+const sniperMesh = (() => {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: '#33383a', flatShading: true, metalness: 0.7, roughness: 0.4 });
+  const black = new THREE.MeshStandardMaterial({ color: '#16181a', flatShading: true, metalness: 0.5 });
+  const woodM = new THREE.MeshStandardMaterial({ color: '#4a3623', flatShading: true, roughness: 0.9 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#3a6d7a', metalness: 0.9, roughness: 0.15 });
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
+    const me = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); me.position.set(x, y, z); g.add(me); return me;
+  };
+  box(0.05, 0.1, 0.36, woodM, 0, -0.03, 0.14);          // приклад
+  box(0.055, 0.11, 0.3, black, 0, 0.01, -0.06);         // ресивер
+  const grip = box(0.04, 0.12, 0.05, woodM, 0, -0.09, 0.02); grip.rotation.x = 0.3; // пистолетная рукоять
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.66, 8), steel);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.03, -0.34); g.add(barrel);
+  // оптика: труба + кольца-крепления + линзы
+  const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.24, 12), black);
+  scope.rotation.x = Math.PI / 2; scope.position.set(0, 0.1, -0.05); g.add(scope);
+  for (const z of [-0.16, 0.06]) {
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.012, 12), glass);
+    lens.rotation.x = Math.PI / 2; lens.position.set(0, 0.1, z); g.add(lens);
+  }
+  for (const z of [-0.02, 0.02]) box(0.02, 0.05, 0.02, steel, 0, 0.055, z); // кольца крепления
+  const bolt = box(0.015, 0.015, 0.06, steel, 0.045, 0.03, 0.0);           // затвор
+  bolt.rotation.z = 0.5;
+  g.position.set(0.26, -0.2, -0.5);
+  g.visible = false;
+  camera.add(g);
+  return g;
+})();
+
+// автомат (АК-стиль) от первого лица
+const rifleMesh = (() => {
+  const g = new THREE.Group();
+  const black = new THREE.MeshStandardMaterial({ color: '#1c1e20', flatShading: true, metalness: 0.55, roughness: 0.45 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#3a3f42', flatShading: true, metalness: 0.7 });
+  const woodM = new THREE.MeshStandardMaterial({ color: '#6a4a28', flatShading: true, roughness: 0.9 });
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
+    const me = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); me.position.set(x, y, z); g.add(me); return me;
+  };
+  box(0.05, 0.09, 0.34, woodM, 0, -0.02, 0.16);   // приклад (дерево)
+  box(0.06, 0.1, 0.3, black, 0, 0.0, -0.02);       // ресивер
+  box(0.055, 0.07, 0.16, woodM, 0, -0.01, -0.2);   // цевьё
+  const grip = box(0.04, 0.11, 0.05, black, 0, -0.09, 0.06); grip.rotation.x = 0.28; // рукоять
+  // изогнутый магазин (рожок)
+  const mag = box(0.03, 0.16, 0.07, steel, 0, -0.12, -0.04); mag.rotation.x = -0.35;
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.4, 8), steel);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.02, -0.42); g.add(barrel);
+  box(0.012, 0.045, 0.02, steel, 0, 0.06, -0.36); // мушка
+  box(0.012, 0.03, 0.02, steel, 0, 0.055, -0.05); // целик
+  const gas = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.18, 6), steel);
+  gas.rotation.x = Math.PI / 2; gas.position.set(0, 0.05, -0.28); g.add(gas); // газовая трубка
+  g.position.set(0.26, -0.2, -0.5);
+  g.visible = false;
+  camera.add(g);
+  return g;
+})();
+
+// Подмена процедурных мешей от первого лица на GLB-модели (когда загрузятся).
+// len — длина модели в метрах (по длиннейшей оси); rot/pos — доводка ориентации/смещения
+// в системе mount-группы (каждый кадр анимация двигает саму группу). Лук — процедурный
+// (динамический натяг тетивы), потому в списке его нет.
+interface FpCfg { mount: THREE.Group; id: string; len: number; rot: [number, number, number]; pos: [number, number, number]; }
+const FP_WEAPONS: FpCfg[] = [
+  { mount: axe,         id: 'axe',      len: 0.62, rot: [0, -Math.PI / 2, 0], pos: [0, 0, 0] },
+  { mount: spearMesh,   id: 'spear',    len: 1.15, rot: [-Math.PI / 2, 0, 0], pos: [0, 0, -0.2] },
+  { mount: revolverMesh, id: 'revolver', len: 0.32, rot: [0, Math.PI / 2, 0],  pos: [0, 0, -0.05] },
+  { mount: sniperMesh,  id: 'sniper',   len: 0.95, rot: [0, Math.PI / 2, 0],  pos: [0, 0.02, -0.1] },
+  { mount: rifleMesh,   id: 'rifle',    len: 0.75, rot: [0, Math.PI / 2, 0],  pos: [0, 0.02, -0.05] },
+];
+const fpModels: Record<string, THREE.Group> = {};
+for (const cfg of FP_WEAPONS) {
+  loadWeapon(cfg.id, (a) => {
+    for (const c of [...cfg.mount.children]) { cfg.mount.remove(c); disposeObject(c); }
+    const m = cloneWeapon(a);
+    m.scale.setScalar(cfg.len);
+    m.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
+    m.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+    cfg.mount.add(m);
+    fpModels[cfg.id] = m;
+  });
+}
+// живая доводка ориентации оружия от первого лица (для отладки через __dbg)
+function tuneFpWeapon(id: string, rx: number, ry: number, rz: number, px = 0, py = 0, pz = 0): void {
+  const m = fpModels[id]; if (!m) return;
+  m.rotation.set(rx, ry, rz); m.position.set(px, py, pz);
+}
+
 // трассеры стрел
 const tracers: Array<{ line: THREE.Line; t: number }> = [];
 function addTracer(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): void {
@@ -154,9 +319,13 @@ function addTracer(fx: number, fy: number, fz: number, tx: number, ty: number, t
 }
 
 let swingT = 1; // 1 = удар завершён
+let bowRelease = 1; // 0 = только что выпустил стрелу, →1 снова натянут
 
 let selfId = '';
 let selfState: PlayerState | null = null;
+let localSprintUntil = 0; // окно активного бега (performance.now-время)
+let localSprintMul = 1;   // множитель активного бега (рывок 1.5 / ускорение 1.9)
+let wipeAt = 0;           // время следующего вайпа сервера (мс)
 let joined = false;
 let seq = 0;
 let pending: InputCmd[] = [];
@@ -302,6 +471,28 @@ function updateGoals(): void {
   mark('goal3', g3, 'Построй костёр (B → 5) до ночи');
 }
 
+function updateOnboard(nowMs: number): void {
+  const done = localStorage.getItem('p7.goalsdone') === '1';
+  if (!joined || !selfState || done || invGet(inv, 'wood') >= 100) { onboardMarker.visible = false; return; }
+  if (nowMs - lastOnboardScan > 800 || onboardTargetId < 0) {
+    lastOnboardScan = nowMs;
+    let best = -1, bd = 1e9;
+    for (let id = 0; id < world.placements.length; id++) {
+      const pl = world.placements[id];
+      if (pl.kind !== 'pine' && pl.kind !== 'pineSnow') continue;
+      if (depleted.has(id)) continue;
+      const d = Math.hypot(pl.x - selfState.x, pl.z - selfState.z);
+      if (d < bd) { bd = d; best = id; }
+    }
+    onboardTargetId = best;
+  }
+  if (onboardTargetId < 0) { onboardMarker.visible = false; return; }
+  const pl = world.placements[onboardTargetId];
+  const bob = Math.sin(nowMs * 0.004) * 0.3;
+  onboardMarker.position.set(pl.x, (pl.y ?? terrainH(pl.x, pl.z)) + 7 + bob, pl.z);
+  onboardMarker.visible = true;
+}
+
 function updateResHud(): void {
   checkResourceTips();
   updateGoals();
@@ -309,6 +500,8 @@ function updateResHud(): void {
   (document.getElementById('res-stone') as HTMLElement).textContent = String(invGet(inv, 'stone'));
   (document.getElementById('arrow-n') as HTMLElement).textContent = String(invGet(inv, 'arrow'));
   (document.getElementById('bullet-n') as HTMLElement).textContent = String(invGet(inv, 'bullet'));
+  const snEl = document.getElementById('sniper-n'); if (snEl) snEl.textContent = String(invGet(inv, 'sniperammo'));
+  const rfEl = document.getElementById('rifle-n'); if (rfEl) rfEl.textContent = String(invGet(inv, 'bullet'));
   (document.getElementById('berry-n') as HTMLElement).textContent = String(invGet(inv, 'berries'));
   document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
     const tool = (el as HTMLElement).dataset.tool as ToolId;
@@ -354,8 +547,22 @@ function updateResHud(): void {
     (bombBtn.querySelector('i') as HTMLElement).textContent = String(invGet(inv, 'bomb'));
     bombBtn.classList.toggle('none', invGet(inv, 'bomb') <= 0);
   }
+  const grenBtn = document.getElementById('btn-grenade');
+  if (grenBtn) {
+    (grenBtn.querySelector('i') as HTMLElement).textContent = String(invGet(inv, 'grenade'));
+    grenBtn.classList.toggle('none', invGet(inv, 'grenade') <= 0);
+  }
   // если активное оружие потеряно (смерть) — в руки топор
   if (activeTool !== 'axe' && invGet(inv, activeTool) <= 0) selectTool('axe');
+}
+
+function updateWipeHud(): void {
+  const el = document.getElementById('wipe-timer');
+  if (!el || !wipeAt) return;
+  const left = wipeAt - net.serverNow();
+  const days = Math.floor(left / 86_400_000);
+  const hours = Math.floor((left % 86_400_000) / 3_600_000);
+  el.textContent = left <= 0 ? 'ВАЙП…' : `♻ вайп: ${days}д ${hours}ч`;
 }
 
 function updateVitalsHud(): void {
@@ -375,6 +582,11 @@ function selectTool(tool: ToolId): void {
   spearMesh.visible = joined && tool === 'spear';
   bowMesh.visible = joined && tool === 'bow';
   revolverMesh.visible = joined && tool === 'revolver';
+  sniperMesh.visible = joined && tool === 'sniper';
+  rifleMesh.visible = joined && tool === 'rifle';
+  // прицел снайперки: оптика-оверлей + зум только со снайперкой
+  const scopeEl = document.getElementById('scope');
+  if (scopeEl) scopeEl.classList.toggle('on', joined && tool === 'sniper');
 }
 
 /** Рядом ли горящий костёр (жарка). */
@@ -604,8 +816,10 @@ function addChatLine(from: string, text: string, system = false): void {
 }
 
 const net = new Net({
-  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp, myMaxHp, myVitals, myXp, mySkills) {
+  onWelcome(id, players, _time, depletedIds, myInv, structures, bags, myHp, myMaxHp, myVitals, myXp, mySkills, myWipeAt) {
     maxHp = myMaxHp; xp = myXp; skills = mySkills;
+    wipeAt = myWipeAt; updateWipeHud();
+    renderAbilityBar();
     vitals = myVitals;
     updateVitalsHud();
     for (const s of structures) {
@@ -759,6 +973,7 @@ const net = new Net({
     const before = levelForXp(xp);
     xp = newXp; skills = newSkills;
     updateHpHud();
+    renderAbilityBar();
     const sp = document.getElementById('skill-panel') as HTMLElement;
     if (sp.style.display === 'flex') renderSkillTree();
     if (levelForXp(xp) > before) { floatText(`⭐ УРОВЕНЬ ${levelForXp(xp)}!`); sfx.loot(); }
@@ -766,11 +981,23 @@ const net = new Net({
   onSkillFx(sid, which) {
     if (sid === selfId) {
       if (which === 'berserk') { floatText('⚔️ БЕРСЕРК!'); kick = -0.05; }
+      else if (which === 'sprint' || which === 'dash') {
+        floatText(which === 'dash' ? '⚡ УСКОРЕНИЕ!' : '💨 РЫВОК!');
+        localSprintUntil = performance.now() + boostMsFor(which);
+        localSprintMul = boostMulFor(which);
+      }
+      else if (which === 'smoke') floatText('🌫️ ДЫМ!');
       else floatText('➕ +40 HP');
+      // запустить кулдаун на кнопке
+      abilityCdUntil[which] = performance.now() + (ABILITY_CD[which] ?? 0);
       sfx.bang();
-    } else {
+    } else if (which !== 'smoke') {
       remotes.wound(sid, false); // лёгкая вспышка у чужого (эффект каста)
     }
+  },
+  onSmoke(x, y, z, until) {
+    smokeField.spawn(x, y, z, until, net.serverNow());
+    sfx.fall();
   },
   onGear(items) {
     gear = items;
@@ -829,7 +1056,17 @@ const net = new Net({
     world.respawnNode(id);
   },
   onChat(from, text) { addChatLine(from, text); },
-  onError(message) { toast(`⚠ ${message}`); },
+  onError(message) {
+    if (message.includes('Сессия')) {
+      localStorage.removeItem('p7.session'); localStorage.removeItem('p7.uid');
+      sessionToken = ''; myUid = ''; guestToken = undefined;
+      startEl.style.display = 'none';
+      (document.getElementById('auth') as HTMLElement).style.display = 'flex';
+      (document.getElementById('auth-error') as HTMLElement).textContent = t('auth.err.session');
+      return;
+    }
+    toast(`⚠ ${message}`);
+  },
   onClose() { if (joined) toast('Связь с полигоном потеряна.\nОбнови страницу.'); },
 });
 
@@ -892,6 +1129,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyK' && joined) toggleSkillPanel();
   if (e.code === 'KeyZ' && joined) net.sendSkill('berserk');
   if (e.code === 'KeyX' && joined) net.sendSkill('heal');
+  if (e.code === 'KeyV' && joined) net.sendSkill('sprint');
+  if (e.code === 'KeyR' && joined) net.sendSkill('dash');
+  if (e.code === 'KeyY' && joined) net.sendSkill('smoke');
+  if (e.code === 'KeyT' && joined && invGet(inv, 'grenade') > 0) {
+    net.sendGrenade(); kick = -0.06; swingT = 0; sfx.swing();
+  }
   if (e.code === 'KeyQ' && joined && activeTool === 'spear' && invGet(inv, 'spear') > 0) {
     net.sendThrow();
     kick = -0.08;
@@ -920,7 +1163,7 @@ window.addEventListener('keydown', (e) => {
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {
-    const toolMap: Record<string, ToolId> = { Digit1: 'axe', Digit2: 'spear', Digit3: 'bow', Digit4: 'revolver' };
+    const toolMap: Record<string, ToolId> = { Digit1: 'axe', Digit2: 'spear', Digit3: 'bow', Digit4: 'revolver', Digit5: 'sniper', Digit6: 'rifle' };
     if (toolMap[e.code]) selectTool(toolMap[e.code]);
   }
 });
@@ -1044,6 +1287,70 @@ function drawMap(): void {
   ctx.fillText('С', cv.width / 2 - 4, 16);
 }
 
+// ── постоянная мини-карта: кэш-фон острова + динамические точки ──
+let miniBase: HTMLCanvasElement | null = null;
+function buildMiniBase(size: number): HTMLCanvasElement {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d')!;
+  for (let i = 0; i < size; i++) {
+    for (let j = 0; j < size; j++) {
+      const wx = (i / size - 0.5) * 2 * WORLD_RADIUS;
+      const wz = (j / size - 0.5) * 2 * WORLD_RADIUS;
+      const h = terrainH(wx, wz);
+      let col = '#0d181d';
+      if (h >= 0.55 && h < 0.85) col = '#8f815c';
+      else if (h >= 0.85 && h < 5) col = '#33553a';
+      else if (h >= 5 && h < 9) col = '#2b4a33';
+      else if (h >= 9 && h < 15) col = '#5d6a60';
+      else if (h >= 15) col = '#c3cec9';
+      ctx.fillStyle = col;
+      ctx.fillRect(i, j, 1, 1);
+    }
+  }
+  return cv;
+}
+let lastMini = 0;
+function drawMinimap(nowMs: number): void {
+  if (nowMs - lastMini < 120) return; // ~8 fps
+  lastMini = nowMs;
+  const cv = document.getElementById('minimap') as HTMLCanvasElement | null;
+  if (!cv) return;
+  const ctx = cv.getContext('2d')!;
+  if (!miniBase) miniBase = buildMiniBase(cv.width);
+  ctx.drawImage(miniBase, 0, 0);
+  const toS = (w: number) => (w / (2 * WORLD_RADIUS) + 0.5) * cv.width;
+  // свои постройки
+  for (const st of buildState.all.values()) {
+    const c = structureCenter(st.kind, st.gx, st.gz, st.et);
+    ctx.fillStyle = st.kind === 'cupboard' ? '#e0622d' : st.kind === 'campfire' ? '#ffa040' : '#d9cba0';
+    ctx.fillRect(toS(c.x) - 1, toS(c.z) - 1, 2, 2);
+  }
+  // монументы
+  for (const m of MONUMENTS) {
+    ctx.fillStyle = m.rad ? '#d8c93a' : '#e0622d';
+    ctx.beginPath();
+    ctx.arc(toS(m.x), toS(m.z), 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // я — стрелка по взгляду
+  if (selfState) {
+    ctx.save();
+    ctx.translate(toS(selfState.x), toS(selfState.z));
+    ctx.rotate(Math.atan2(-Math.sin(controller.yaw), -Math.cos(controller.yaw)) + Math.PI / 2);
+    ctx.fillStyle = '#ffdd55';
+    ctx.beginPath();
+    ctx.moveTo(0, -5); ctx.lineTo(3.5, 4); ctx.lineTo(-3.5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  // север
+  ctx.fillStyle = 'rgba(157,179,164,.9)';
+  ctx.font = '9px monospace';
+  ctx.fillText('С', cv.width / 2 - 3, 10);
+}
+
 function toggleMap(): void {
   mapOpen = !mapOpen;
   const cv = document.getElementById('map-canvas') as HTMLElement;
@@ -1061,8 +1368,49 @@ document.getElementById('btn-map')!.addEventListener('click', toggleMap);
 document.getElementById('btn-top')?.addEventListener('click', () => net.sendTop());
 document.getElementById('btn-skills')?.addEventListener('click', toggleSkillPanel);
 document.getElementById('skill-close')?.addEventListener('click', toggleSkillPanel);
-document.getElementById('btn-berserk')?.addEventListener('click', () => net.sendSkill('berserk'));
-document.getElementById('btn-heal')?.addEventListener('click', () => net.sendSkill('heal'));
+document.getElementById('btn-grenade')?.addEventListener('click', () => {
+  if (invGet(inv, 'grenade') > 0) { net.sendGrenade(); kick = -0.06; swingT = 0; sfx.swing(); }
+});
+setInterval(() => { if (joined) updateWipeHud(); }, 60_000);
+document.getElementById('minimap')?.addEventListener('click', () => { if (joined) toggleMap(); });
+
+// ── панель активных навыков (крупные кнопки справа, только изученные) ──
+const ABILITY_KEY: Record<string, string> = { berserk: 'Z', heal: 'X', sprint: 'V', dash: 'R', smoke: 'Y' };
+const ABILITY_CD: Record<string, number> = { berserk: BERSERK_CD, heal: HEAL_CD, sprint: SPRINT_CD, dash: DASH_CD, smoke: SMOKE_CD };
+const abilityCdUntil: Record<string, number> = {}; // performance.now-время окончания кулдауна
+let abilityShown = '';
+
+function renderAbilityBar(): void {
+  const bar = document.getElementById('ability-bar');
+  if (!bar) return;
+  const learned = SKILLS.filter((d) => d.active && ((skills as Record<string, number>)[d.id] ?? 0) >= 1);
+  const key = learned.map((d) => d.id).join(',');
+  if (key === abilityShown) return; // без изменений — не пересобираем
+  abilityShown = key;
+  bar.innerHTML = '';
+  for (const d of learned) {
+    const btn = document.createElement('button');
+    btn.className = 'ability ready';
+    btn.dataset.skill = d.id;
+    btn.title = `${d.name} (${ABILITY_KEY[d.id]})`;
+    btn.innerHTML = `<span>${d.icon}</span><span class="cd"></span><span class="key">${ABILITY_KEY[d.id]}</span>`;
+    btn.addEventListener('click', () => net.sendSkill(d.id));
+    bar.appendChild(btn);
+  }
+}
+
+function updateAbilityBar(): void {
+  const now = performance.now();
+  document.querySelectorAll('#ability-bar .ability').forEach((el) => {
+    const sk = (el as HTMLElement).dataset.skill ?? '';
+    const until = abilityCdUntil[sk] ?? 0;
+    const cd = ABILITY_CD[sk] ?? 1;
+    const rem = Math.max(0, until - now);
+    const frac = Math.min(1, rem / cd);
+    (el.querySelector('.cd') as HTMLElement).style.height = `${frac * 100}%`;
+    el.classList.toggle('ready', rem <= 0);
+  });
+}
 document.getElementById('top-close')?.addEventListener('click', () => {
   (document.getElementById('top-panel') as HTMLElement).style.display = 'none';
 });
@@ -1162,7 +1510,9 @@ let lastStructHp: { id: number; hp: number } | null = null;
 void lastStructHp;
 const ICONS: Record<string, string> = {
   wood: '🪵', stone: '🪨', berries: '🫐', meat: '🍖', cookedmeat: '🍗', hide: '🐾',
+  scrap: '🔩', gears: '⚙️', spring: '🌀', wire: '🧵', electronics: '📟', cloth: '🧶',
   spear: '🔱', bow: '🏹', arrow: '➶', bomb: '💣', revolver: '🔫', bullet: '••',
+  gunpowder: '🧪', sniper: '🎯', sniperammo: '🎯', grenade: '🧨', rifle: '🔫',
   hat: '🧢', jacket: '🧥', pants: '👖', boots: '🥾',
 };
 const GEAR_ITEMS: Record<string, string> = { head: 'hat', body: 'jacket', legs: 'pants', feet: 'boots' };
@@ -1174,6 +1524,12 @@ const ITEM_DESC: Record<string, string> = {
   meat: 'Сырое мясо +15. Лучше пожарь у костра (H) — станет +50.',
   cookedmeat: 'Жареное мясо +50 — лучшая еда. F — съесть.',
   hide: 'Шкура зверя. Сшей одежду в крафте (C): греет и защищает.',
+  scrap: '🔩 Металлолом. Ломай ржавые машины и бочки. Идёт на стволы и патроны.',
+  gears: '⚙️ Шестерёнки. С разбитых станков/контейнеров. Нужны для автомата и снайперки.',
+  spring: '🌀 Пружины. С баллонов и двигателей. Для револьвера и винтовок.',
+  wire: '🧵 Провода. Ломай столбы ЛЭП. Электрика будущих устройств.',
+  electronics: '📟 Электроника. С трансформаторов. Оптика/электроника снайперки и автомата.',
+  cloth: '🧶 Ветошь. Из мусорных баков. Основа одежды — сшей и утеплись.',
   spear: 'Копьё: урон 40, бьёт дальше топора. Клавиша 2 или клик — в руки.',
   bow: 'Лук: дальний бой, нужны стрелы. Клавиша 3.',
   arrow: 'Стрелы для лука. Тратятся при выстреле.',
@@ -1232,6 +1588,8 @@ function checkResourceTips(): void {
 
 const ITEM_NAMES: Record<string, string> = {
   wood: '🪵 Дерево', stone: '🪨 Камень', berries: '🫐 Ягоды', meat: '🍖 Мясо',
+  scrap: '🔩 Металлолом', gears: '⚙️ Шестерёнки', spring: '🌀 Пружины',
+  wire: '🧵 Провода', electronics: '📟 Электроника', cloth: '🧶 Ветошь',
   spear: '🔱 Копьё', bow: '🏹 Лук', arrow: '➶ Стрелы', bomb: '💣 Сатчель',
   cookedmeat: '🍗 Жареное мясо', revolver: '🔫 Револьвер', bullet: '•• Патроны',
   hide: '🐾 Шкура', hat: '🧢 Ушанка', jacket: '🧥 Ватник', pants: '👖 Штаны', boots: '🥾 Сапоги',
@@ -1239,6 +1597,7 @@ const ITEM_NAMES: Record<string, string> = {
 
 const CATEGORY_ORDER = [
   'wood', 'stone', 'hide',
+  'scrap', 'gears', 'spring', 'wire', 'electronics', 'cloth',
   'cookedmeat', 'meat', 'berries',
   'spear', 'bow', 'arrow', 'revolver', 'bullet', 'bomb',
   'hat', 'jacket', 'pants', 'boots',
@@ -1264,7 +1623,7 @@ function refreshInvPanel(): void {
   const grid = document.getElementById('inv-grid') as HTMLElement;
   grid.innerHTML = '';
   const entries = orderedEntries();
-  const CELLS = 20;
+  const CELLS = 36;
   for (let i = 0; i < CELLS; i++) {
     const cell = document.createElement('div');
     const entry = entries[i];
@@ -1421,7 +1780,7 @@ nameEl.value = localStorage.getItem('p7.name')
 // выбранный сервер (лобби)
 let selectedRoom: { id: string; name: string; locked: boolean } = { id: 'official', name: 'ПОЛИГОН-7 · Официальный', locked: false };
 
-interface RoomMeta { id: string; name: string; players: number; maxPlayers: number; locked: boolean; difficulty: string; official: boolean }
+interface RoomMeta { id: string; name: string; players: number; maxPlayers: number; locked: boolean; difficulty: string; official: boolean; wipeAt: number }
 
 async function loadRooms(): Promise<void> {
   const list = document.getElementById('lobby-list') as HTMLElement;
@@ -1433,7 +1792,9 @@ async function loadRooms(): Promise<void> {
     for (const r of data.rooms) {
       const row = document.createElement('button');
       row.style.cssText = 'text-align:left;background:#141b17;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:13px;padding:9px 12px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;pointer-events:auto;';
-      row.innerHTML = `<span>${r.official ? '⭐ ' : ''}${r.locked ? '🔒 ' : ''}${r.name}</span><span style="color:var(--fog);font-size:11px;white-space:nowrap;">${r.players}/${r.maxPlayers} · ${r.difficulty}</span>`;
+      const wipeDays = r.wipeAt ? Math.max(0, Math.round((r.wipeAt - Date.now()) / 86_400_000)) : null;
+      const wipeStr = wipeDays !== null ? ` · ♻${wipeDays}д` : '';
+      row.innerHTML = `<span>${r.official ? '⭐ ' : ''}${r.locked ? '🔒 ' : ''}${r.name}</span><span style="color:var(--fog);font-size:11px;white-space:nowrap;">${r.players}/${r.maxPlayers} · ${r.difficulty}${wipeStr}</span>`;
       row.addEventListener('click', () => {
         selectedRoom = { id: r.id, name: r.name, locked: r.locked };
         (document.getElementById('sel-server') as HTMLElement).textContent = r.name;
@@ -1477,6 +1838,14 @@ function initLobby(): void {
   bind('cr-diff', 'cr-diff-v', (v) => v >= 1.6 ? 'жёстко' : v <= 0.6 ? 'спокойно' : 'норма');
   bind('cr-res', 'cr-res-v', (v) => `×${v}`);
   bind('cr-xp', 'cr-xp-v', (v) => `×${v}`);
+  bind('cr-wipe', 'cr-wipe-v', (v) => v === 1 ? '1 день' : `${v} ${v < 5 ? 'дня' : 'дней'}`);
+  const wipeInput = document.getElementById('cr-wipe') as HTMLInputElement;
+  document.querySelectorAll('.wipe-preset').forEach((b) => {
+    b.addEventListener('click', () => {
+      wipeInput.value = (b as HTMLElement).dataset.days ?? '50';
+      wipeInput.dispatchEvent(new Event('input'));
+    });
+  });
   document.getElementById('cr-submit')!.addEventListener('click', async () => {
     const err = document.getElementById('cr-error') as HTMLElement;
     err.textContent = 'создаём…';
@@ -1487,6 +1856,7 @@ function initLobby(): void {
         animalMul: Number((document.getElementById('cr-diff') as HTMLInputElement).value),
         resMul: Number((document.getElementById('cr-res') as HTMLInputElement).value),
         xpMul: Number((document.getElementById('cr-xp') as HTMLInputElement).value),
+        wipeDays: Number((document.getElementById('cr-wipe') as HTMLInputElement).value),
         password: (document.getElementById('cr-pass') as HTMLInputElement).value,
         token: guestToken,
       };
@@ -1504,15 +1874,123 @@ function initLobby(): void {
   });
 }
 
-// постоянный гостевой токен: инвентарь переживает перезаход
-let guestToken = localStorage.getItem('p7.token');
-if (!guestToken) {
-  guestToken = crypto.randomUUID();
-  localStorage.setItem('p7.token', guestToken);
+// ── авторизация: подписанная сервером сессия (uid) ──
+let sessionToken = localStorage.getItem('p7.session') ?? '';
+let myUid = localStorage.getItem('p7.uid') ?? '';
+let guestToken: string | undefined = sessionToken || undefined; // передаётся как join.token
+
+function recomputeTag(): void {
+  const team = (localStorage.getItem('p7.team') ?? '').trim();
+  myTag = tokenTag(team.length >= 3 ? `team:${team}` : (myUid || undefined));
 }
 
-const savedTeam = (localStorage.getItem('p7.team') ?? '').trim();
-myTag = tokenTag(savedTeam.length >= 3 ? `team:${savedTeam}` : (guestToken ?? undefined));
+const authOv = document.getElementById('auth') as HTMLElement;
+const authErr = document.getElementById('auth-error') as HTMLElement;
+let authMode: 'login' | 'reg' = 'login';
+
+function syncAuthTexts(): void {
+  const submit = document.getElementById('auth-submit');
+  if (submit) submit.textContent = t(authMode === 'reg' ? 'auth.submit.reg' : 'auth.submit.login');
+}
+
+function showStart(name?: string): void {
+  authOv.style.display = 'none';
+  startEl.style.display = 'flex';
+  if (name && !nameEl.value) nameEl.value = name;
+}
+
+async function authFetch(url: string, body: Record<string, unknown>): Promise<{ token?: string; uid?: string; name?: string | null; error?: string }> {
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch { return { error: 'Ошибка сети' }; }
+}
+
+function applyAuth(d: { token?: string; uid?: string; name?: string | null }): void {
+  sessionToken = d.token ?? ''; myUid = d.uid ?? '';
+  guestToken = sessionToken || undefined;
+  localStorage.setItem('p7.session', sessionToken);
+  localStorage.setItem('p7.uid', myUid);
+  recomputeTag();
+  showStart(d.name ?? undefined);
+}
+
+async function doGuest(): Promise<void> {
+  let cid = localStorage.getItem('p7.cid');
+  if (!cid) { cid = (crypto.randomUUID() as string).replace(/-/g, ''); localStorage.setItem('p7.cid', cid); }
+  const d = await authFetch('/auth/guest', { cid });
+  if (d.token) applyAuth(d); else authErr.textContent = d.error ?? 'Ошибка';
+}
+
+function initAuthUI(): void {
+  const setMode = (m: 'login' | 'reg') => {
+    authMode = m;
+    document.getElementById('auth-tab-login')!.classList.toggle('sel', m === 'login');
+    document.getElementById('auth-tab-reg')!.classList.toggle('sel', m === 'reg');
+    (document.getElementById('auth-name') as HTMLElement).style.display = m === 'reg' ? 'block' : 'none';
+    syncAuthTexts();
+    authErr.textContent = '';
+  };
+  document.getElementById('auth-tab-login')!.addEventListener('click', () => setMode('login'));
+  document.getElementById('auth-tab-reg')!.addEventListener('click', () => setMode('reg'));
+  setMode('login');
+  document.getElementById('auth-submit')!.addEventListener('click', async () => {
+    authErr.textContent = '…';
+    const email = (document.getElementById('auth-email') as HTMLInputElement).value.trim();
+    const password = (document.getElementById('auth-pass') as HTMLInputElement).value;
+    const name = (document.getElementById('auth-name') as HTMLInputElement).value.trim();
+    const d = await authFetch(authMode === 'reg' ? '/auth/register' : '/auth/login', { email, password, name });
+    if (d.token) applyAuth(d); else authErr.textContent = d.error ?? 'Ошибка';
+  });
+  document.getElementById('auth-guest')!.addEventListener('click', doGuest);
+
+  // провайдеры
+  fetch('/auth/config').then((r) => r.json()).then((cfg: { google?: boolean; telegram?: boolean; googleClientId?: string }) => {
+    if (cfg.telegram) {
+      const tg = document.getElementById('auth-tg') as HTMLElement;
+      tg.style.display = 'block';
+      tg.addEventListener('click', () => { authErr.textContent = 'Telegram-вход доступен из Telegram Mini App'; });
+    }
+    if (cfg.google && cfg.googleClientId) {
+      const box = document.getElementById('auth-google') as HTMLElement;
+      box.style.display = 'flex';
+      const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      s.onload = () => {
+        const g = (window as unknown as { google?: { accounts: { id: { initialize: (o: unknown) => void; renderButton: (el: HTMLElement, o: unknown) => void } } } }).google;
+        g?.accounts.id.initialize({
+          client_id: cfg.googleClientId,
+          callback: async (resp: { credential: string }) => {
+            const d = await authFetch('/auth/google', { credential: resp.credential });
+            if (d.token) applyAuth(d); else authErr.textContent = d.error ?? 'Ошибка Google';
+          },
+        });
+        g?.accounts.id.renderButton(box, { theme: 'filled_black', size: 'large', text: 'continue_with' });
+      };
+      document.head.appendChild(s);
+    }
+  }).catch(() => { /* конфиг недоступен — только гость */ });
+}
+
+// ── локализация: применить + переключатель языка ──
+function refreshLangButtons(): void {
+  document.querySelectorAll<HTMLElement>('.lang-btn').forEach((b) => b.classList.toggle('sel', b.dataset.lang === getLang()));
+}
+applyI18n();
+refreshLangButtons();
+document.querySelectorAll<HTMLElement>('.lang-btn').forEach((b) => b.addEventListener('click', () => {
+  setLang(b.dataset.lang as 'ru' | 'en');
+  applyI18n();
+  refreshLangButtons();
+  syncAuthTexts();
+}));
+
+initAuthUI();
+recomputeTag();
+const landingEl = document.getElementById('landing') as HTMLElement;
+document.getElementById('lnd-play')!.addEventListener('click', () => { landingEl.style.display = 'none'; initAudio(); });
+// вернувшийся игрок (есть сессия) — минуем лендинг сразу в игру; новый — лендинг → вход
+if (sessionToken) { landingEl.style.display = 'none'; showStart(localStorage.getItem('p7.name') ?? undefined); }
+else authOv.style.display = 'flex';
 
 initLobby();
 document.getElementById('play')!.addEventListener('click', () => {
@@ -1520,7 +1998,7 @@ document.getElementById('play')!.addEventListener('click', () => {
   localStorage.setItem('p7.name', name);
   const team = teamEl.value.trim();
   localStorage.setItem('p7.team', team);
-  myTag = tokenTag(team.length >= 3 ? `team:${team}` : (guestToken ?? undefined));
+  recomputeTag();
   let password = '';
   if (selectedRoom.locked) {
     password = prompt('Пароль сервера «' + selectedRoom.name + '»:') ?? '';
@@ -1578,6 +2056,7 @@ function frame(): void {
       mx: inp.mx, my: inp.my,
       yaw: controller.yaw, pitch: controller.pitch,
       jump: inp.jump, run: inp.run,
+      boost: performance.now() < localSprintUntil ? localSprintMul : undefined,
       dt,
     };
     selfState = simStep(selfState, cmd, buildState.colliders());
@@ -1593,7 +2072,10 @@ function frame(): void {
     }
 
     // удар/постановка: локальный отклик мгновенно, правда — за сервером
-    if (controller.attackHeld && now - lastSwing >= HARVEST_COOLDOWN_MS + 50) {
+    // авто-оружие (автомат) стреляет по своему быстрому кулдауну, а не по общему 450мс
+    const autoFire = !buildMode && isRangedTool(activeTool) && !!RANGED[activeTool].auto;
+    const attackInterval = autoFire ? RANGED[activeTool].cooldownMs : HARVEST_COOLDOWN_MS + 50;
+    if (controller.attackHeld && now - lastSwing >= attackInterval) {
       lastSwing = now;
       if (buildMode) {
         if (ghostTarget?.ok) {
@@ -1601,14 +2083,14 @@ function frame(): void {
         } else {
           sfx.swing();
         }
-      } else if (activeTool === 'bow' || activeTool === 'revolver') {
-        const gun = activeTool === 'revolver';
-        const ammo = gun ? 'bullet' : 'arrow';
-        const cd = gun ? REVOLVER_COOLDOWN_MS : BOW_COOLDOWN_MS;
-        if (invGet(inv, ammo) > 0 && now - lastShotClientAt >= cd) {
+      } else if (isRangedTool(activeTool)) {
+        const rs = RANGED[activeTool];
+        const gun = activeTool !== 'bow';
+        if (invGet(inv, rs.ammo) > 0 && now - lastShotClientAt >= rs.cooldownMs) {
           lastShotClientAt = now;
-          kick = gun ? -0.07 : -0.03;
+          kick = activeTool === 'sniper' ? -0.12 : activeTool === 'rifle' ? -0.05 : gun ? -0.07 : -0.03;
           swingT = 0;
+          if (activeTool === 'bow') bowRelease = 0; // спуск тетивы
           net.sendShoot();
           if (gun) sfx.bang(); else sfx.swing();
         } else {
@@ -1672,7 +2154,9 @@ function frame(): void {
       stepAccum = 0;
       sfx.step(!!inp.run);
     }
-    const targetFov = movingNow && inp.run ? 82 : 75;
+    const sprinting = performance.now() < localSprintUntil;
+    const scoped = activeTool === 'sniper'; // зум оптики
+    const targetFov = scoped ? 30 : sprinting && movingNow ? 90 : movingNow && inp.run ? 82 : 75;
     if (Math.abs(camera.fov - targetFov) > 0.1) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
       camera.updateProjectionMatrix();
@@ -1691,8 +2175,26 @@ function frame(): void {
     axe.position.x = 0.34 + (movingNow ? Math.sin(bobPhase * 0.5) * 0.012 : 0);
     spearMesh.position.y = -0.28 + bob * 0.4;
     spearMesh.position.z = -0.5 - sw * 0.35; // копьё колет вперёд
-    bowMesh.position.y = -0.18 + bob * 0.3;
-    bowMesh.rotation.z = sw * 0.12;
+    // лук: натяг тетивы и стрелы, спуск на выстреле
+    bowRelease = Math.min(bowRelease + dt / 0.32, 1);
+    const nockZ = 0.02 + bowRelease * 0.17;
+    if (bowStringGeo) {
+      const p = bowStringGeo.attributes.position as THREE.BufferAttribute;
+      p.setXYZ(0, BOW_TIP_TOP.x, BOW_TIP_TOP.y, BOW_TIP_TOP.z);
+      p.setXYZ(1, 0.085, 0, nockZ);
+      p.setXYZ(2, BOW_TIP_BOT.x, BOW_TIP_BOT.y, BOW_TIP_BOT.z);
+      p.needsUpdate = true;
+    }
+    if (bowArrow) { bowArrow.position.set(0.085, 0, nockZ - 0.02); bowArrow.visible = bowRelease > 0.12; }
+    bowMesh.position.y = -0.2 + bob * 0.3;
+    // отдача винтовок/пистолета
+    sniperMesh.position.set(0.26, -0.2 + bob * 0.3, -0.5 + sw * 0.1);
+    sniperMesh.rotation.x = -sw * 0.07;
+    rifleMesh.position.set(0.26, -0.2 + bob * 0.3, -0.5 + sw * 0.07);
+    rifleMesh.rotation.x = -sw * 0.06;
+    revolverMesh.position.set(0.3, -0.22 + bob * 0.3, -0.5 + sw * 0.05);
+    revolverMesh.rotation.x = -sw * 0.09;
+    updateAbilityBar();
 
     // радиация: индикатор в зоне
     const inRad = MONUMENTS.some((m) => m.rad && Math.hypot(m.x - selfState.x, m.z - selfState.z) < m.r);
@@ -1722,6 +2224,8 @@ function frame(): void {
   structMeshes.update(t);
 
   animalsView.update(dt);
+  smokeField.update(serverNow, dt);
+  if (joined) { drawMinimap(Date.now()); updateOnboard(Date.now()); }
   // дождь и вой
   const raining = isRaining(serverNow);
   rain.visible = raining && !!selfState;
@@ -1829,11 +2333,15 @@ declare global {
       hp(): number;
       bags(): Array<{ id: number; x: number; z: number }>;
       animals(): Array<{ id: number; x: number; z: number }>;
+      smokes(): Array<{ x: number; y: number; z: number; puffs: number; opacity: number }>;
+      giveAll(key: string): void;
+      soldier(): { loaded: boolean; worldHeight?: number; scale?: number };
       vitals(): { hunger: number; thirst: number; cold: number };
       tool(t?: string): string;
       craft(r: string): void;
       eat(): void;
       drink(): void;
+      wpn(id: string, rx: number, ry: number, rz: number, px?: number, py?: number, pz?: number): void;
     };
   }
 }
@@ -1866,6 +2374,9 @@ window.__dbg = {
   hp: () => hp,
   bags: () => Array.from(bagData.values()),
   animals: () => animalsView.positions(),
+  smokes: () => smokeField.debug(),
+  giveAll: (key: string) => net.sendDev(key),
+  soldier: () => remotes.debugSoldier(),
   vitals: () => vitals,
   tool: (t?: string) => {
     if (t) selectTool(t as ToolId);
@@ -1874,4 +2385,5 @@ window.__dbg = {
   craft: (r: string) => net.sendCraft(r),
   eat: () => net.sendEat(),
   drink: () => net.sendDrink(),
+  wpn: (id: string, rx: number, ry: number, rz: number, px = 0, py = 0, pz = 0) => tuneFpWeapon(id, rx, ry, rz, px, py, pz),
 };

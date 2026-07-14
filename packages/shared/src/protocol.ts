@@ -7,6 +7,7 @@ import type { Skills } from './skills.js';
 export type { Inventory } from './items.js';
 
 export const PROTOCOL_VERSION = 1;
+export const WIPE_PERIOD_MS = 50 * 24 * 60 * 60 * 1000; // вайп-цикл: 50 дней
 export const TICK_RATE = 30;         // Гц симуляции сервера
 export const SNAPSHOT_RATE = 15;     // Гц рассылки снапшотов
 export const INPUT_SEND_MS = 40;     // клиент шлёт пачки команд каждые N мс
@@ -26,6 +27,8 @@ export interface NetPlayer {
   moving: boolean;
   prot?: boolean; // grace-защита новичка
   g?: string; // одежда: буквы h(шапка) j(ватник) p(штаны) b(сапоги)
+  t?: string; // оружие в руках: a(топор) s(копьё) w(лук) r(револьвер) n(снайперка)
+  act?: boolean; // импульс действия (замах/выстрел/стройка) — для анимации на других
 }
 
 // ── бой ──────────────────────────────────────────
@@ -55,6 +58,7 @@ export type ClientMsg =
   | { t: 'attack' }
   | { t: 'shoot' }
   | { t: 'throw' }
+  | { t: 'grenade' }
   | { t: 'fish' }
   | { t: 'top' }
   | { t: 'craft'; recipe: string }
@@ -75,10 +79,11 @@ export type ClientMsg =
   | { t: 'bomb'; id: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
+  | { t: 'dev'; key: string }
   | { t: 'ping'; ts: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; maxHp: number; vitals: Vitals; xp: number; skills: Skills }
+  | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; maxHp: number; vitals: Vitals; xp: number; skills: Skills; wipeAt: number }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
   | { t: 'snap'; time: number; last: number; players: NetPlayer[]; animals: NetAnimal[] }
@@ -94,6 +99,7 @@ export type ServerMsg =
   | { t: 'hp'; hp: number; max?: number }
   | { t: 'xp'; xp: number; skills: Skills }
   | { t: 'skillfx'; id: string; which: string }
+  | { t: 'smoke'; x: number; y: number; z: number; until: number }
   | { t: 'vitals'; v: Vitals }
   | { t: 'gear'; items: string[] }
   | { t: 'chestInv'; id: number; inv: Inventory }

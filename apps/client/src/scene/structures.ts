@@ -1,8 +1,32 @@
 // Отрисовка построек и призрака-чертежа. Геометрия одна и та же —
 // призрак просто получает полупрозрачный материал.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { disposeObject } from './dispose.js';
 import { CELL, WALL_H, DOOR_HALF, type Structure, type StructKind, type EdgeType } from '@p7/shared';
+
+// GLB-модель кострища (CC0). База выравнивается на y=0, ширина ~1.4м. Клоны делят
+// геометрию (userData.shared → dispose не трогает). Пламя/свет добавляются отдельно.
+let campfireProto: THREE.Group | null = null;
+const campfireWaiters: Array<(g: THREE.Group) => void> = [];
+new GLTFLoader().load('/models/campfire.glb', (gl) => {
+  const model = gl.scene;
+  const bb0 = new THREE.Box3().setFromObject(model);
+  const size = new THREE.Vector3(); bb0.getSize(size);
+  const s = 1.4 / (Math.max(size.x, size.z) || 1);
+  model.scale.setScalar(s);
+  model.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(model);
+  model.position.y = -bb.min.y;
+  model.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = false; m.frustumCulled = false; m.userData.shared = true; } });
+  campfireProto = model;
+  for (const w of campfireWaiters) w(model.clone(true) as THREE.Group);
+  campfireWaiters.length = 0;
+});
+function onCampfireReady(cb: (g: THREE.Group) => void): void {
+  if (campfireProto) { cb(campfireProto.clone(true) as THREE.Group); return; }
+  campfireWaiters.push(cb);
+}
 
 const woodMat = new THREE.MeshStandardMaterial({ color: '#8a6a42', flatShading: true, roughness: 0.9 });
 const woodDarkMat = new THREE.MeshStandardMaterial({ color: '#6d5233', flatShading: true, roughness: 0.9 });
@@ -29,18 +53,30 @@ function makeCampfire(mat: THREE.Material | null, live: boolean): THREE.Group {
   const g = new THREE.Group();
   const sm = mat ?? stoneMat;
   const lm = mat ?? woodDarkMat;
+  // процедурная база (камни+брёвна) — фолбэк и ghost-превью; для реального костра
+  // (mat===null) заменяется GLB-моделью, когда та загрузится.
+  const rig = new THREE.Group();
+  rig.name = 'proceduralRig';
   for (let i = 0; i < 7; i++) {
     const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), sm);
     const a = (i / 7) * Math.PI * 2;
     st.position.set(Math.cos(a) * 0.65, 0.1, Math.sin(a) * 0.65);
-    g.add(st);
+    rig.add(st);
   }
   for (let i = 0; i < 3; i++) {
     const log = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.95, 5), lm);
     log.rotation.z = Math.PI / 2.4;
     log.rotation.y = (i / 3) * Math.PI * 2;
     log.position.y = 0.2;
-    g.add(log);
+    rig.add(log);
+  }
+  g.add(rig);
+  if (mat === null) {
+    onCampfireReady((model) => {
+      const old = g.getObjectByName('proceduralRig');
+      if (old) { g.remove(old); disposeObject(old); }
+      g.add(model);
+    });
   }
   if (live) {
     const outer = new THREE.Mesh(

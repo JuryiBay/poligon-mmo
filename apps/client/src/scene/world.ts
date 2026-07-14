@@ -2,8 +2,21 @@
 // единицы draw-call'ов), день/ночь от серверного времени.
 import * as THREE from 'three';
 import { terrainH, generatePlacements, nightK, SNOW_Z, MONUMENTS, type Placement, type PlacementKind } from '@p7/shared';
+import { loadProp } from './props.js';
 
 export { nightK } from '@p7/shared';
+
+// заброшенная техника старого мира: GLB-модель + целевая высота (м) для ноды-инстанса
+const PROP_DEFS: Array<{ kind: PlacementKind; url: string; h: number }> = [
+  { kind: 'wreck', url: '/models/broken-car.glb', h: 1.5 },
+  { kind: 'barrel', url: '/models/barrel.glb', h: 1.0 },
+  { kind: 'transformer', url: '/models/transformer.glb', h: 1.3 },
+  { kind: 'powerpole', url: '/models/powerpole.glb', h: 4.2 },
+  { kind: 'machine', url: '/models/machine.glb', h: 1.7 },
+  { kind: 'enginewreck', url: '/models/enginewreck.glb', h: 1.1 },
+  { kind: 'junkpile', url: '/models/junkpile.glb', h: 1.1 },
+];
+const PROP_KINDS = new Set<PlacementKind>(PROP_DEFS.map((d) => d.kind));
 
 interface NodeInstance {
   kind: PlacementKind;
@@ -86,6 +99,7 @@ export class World {
     this.buildTerrain(shadows);
     this.buildWater();
     this.buildForestInstanced(shadows);
+    this.buildProps(shadows);
     this.buildMountains();
     this.buildStars();
     this.buildLandmarks(shadows);
@@ -211,6 +225,31 @@ export class World {
     }
   }
 
+  /** Заброшенная техника: каждый вид — свой InstancedMesh из слитой GLB (грузится асинхронно). */
+  private buildProps(shadows: boolean): void {
+    for (const def of PROP_DEFS) {
+      const ids: number[] = [];
+      this.placements.forEach((pl, id) => { if (pl.kind === def.kind) ids.push(id); });
+      if (!ids.length) continue;
+      loadProp(def.url, (asset) => {
+        const im = new THREE.InstancedMesh(asset.geometry, asset.material, ids.length);
+        im.castShadow = shadows;
+        im.frustumCulled = false;
+        this.scene.add(im);
+        this.im[def.kind] = im;
+        ids.forEach((id, slot) => {
+          const pl = this.placements[id];
+          this.nodes.set(id, {
+            kind: def.kind, x: pl.x, y: pl.y, z: pl.z,
+            rotY: pl.rot, scale: def.h * pl.scale, extraRotZ: 0, extraScale: 1, visible: true, slot,
+          });
+          this.writeNode(id);
+        });
+        im.instanceMatrix.needsUpdate = true;
+      });
+    }
+  }
+
   /** Пересчитать матрицы всех инстансов узла с учётом анимаций. */
   private writeNode(id: number): void {
     const n = this.nodes.get(id);
@@ -247,6 +286,14 @@ export class World {
       );
       this.im.rock.setMatrixAt(n.slot, M);
       this.dirty.add('rock');
+    } else if (PROP_KINDS.has(n.kind)) {
+      const im = this.im[n.kind];
+      if (!im) return;
+      E.set(0, n.rotY, n.extraRotZ);
+      Q.setFromEuler(E);
+      M.compose(V.set(n.x, n.y, n.z), Q, new THREE.Vector3(s, s, s));
+      im.setMatrixAt(n.slot, M);
+      this.dirty.add(n.kind);
     } else {
       // куст: тело + 5 ягод
       E.set(0, n.rotY, n.extraRotZ);
@@ -310,10 +357,10 @@ export class World {
         if (k >= 1) { n.extraScale = 1; done.push(a); }
       } else if (a.type === 'fall') {
         const k = Math.min(a.t / 0.9, 1);
-        if (n.kind === 'rock' || n.kind === 'bush') {
-          n.extraScale = Math.max(0.02, 1 - k);
+        if (n.kind === 'pine' || n.kind === 'pineSnow') {
+          n.extraRotZ = k * k * 1.5; // деревья заваливаются
         } else {
-          n.extraRotZ = k * k * 1.5;
+          n.extraScale = Math.max(0.02, 1 - k); // камни/техника оседают
         }
         if (k >= 1) {
           n.visible = false;

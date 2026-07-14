@@ -6,9 +6,10 @@ import {
 } from '@p7/shared';
 
 export interface NetEvents {
-  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number, maxHp: number, vitals: Vitals, xp: number, skills: Skills): void;
+  onWelcome(id: string, players: NetPlayer[], serverTime: number, depleted: number[], inv: Inventory, structures: Structure[], bags: LootBag[], hp: number, maxHp: number, vitals: Vitals, xp: number, skills: Skills, wipeAt: number): void;
   onXp(xp: number, skills: Skills): void;
   onSkillFx(id: string, which: string): void;
+  onSmoke(x: number, y: number, z: number, until: number): void;
   onVitals(v: Vitals): void;
   onGear(items: string[]): void;
   onChestInv(id: number, inv: Inventory): void;
@@ -70,7 +71,7 @@ export class Net {
           if (this.everWelcomed) this.events.onReconnected();
           this.everWelcomed = true;
           this.timeOffset = msg.time - Date.now();
-          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp, msg.maxHp, msg.vitals, msg.xp, msg.skills);
+          this.events.onWelcome(msg.id, msg.players, msg.time, msg.depleted, msg.inv, msg.structures, msg.bags, msg.hp, msg.maxHp, msg.vitals, msg.xp, msg.skills, msg.wipeAt);
           break;
         case 'vitals': this.events.onVitals(msg.v); break;
         case 'gear': this.events.onGear(msg.items); break;
@@ -85,6 +86,7 @@ export class Net {
         case 'hp': this.events.onHp(msg.hp, msg.max); break;
         case 'xp': this.events.onXp(msg.xp, msg.skills); break;
         case 'skillfx': this.events.onSkillFx(msg.id, msg.which); break;
+        case 'smoke': this.events.onSmoke(msg.x, msg.y, msg.z, msg.until); break;
         case 'hitmark': this.events.onHitmark(msg.damage, !!msg.head); break;
         case 'wound': this.events.onWound(msg.id, msg.head); break;
         case 'death': this.events.onDeath(msg.by); break;
@@ -115,7 +117,7 @@ export class Net {
       this.reconnectTries++;
       this.events.onReconnecting();
       setTimeout(() => {
-        if (this.creds) this.connect(this.creds.name, this.creds.token, this.creds.team);
+        if (this.creds) this.connect(this.creds.name, this.creds.token, this.creds.team, this.creds.roomId, this.creds.password);
       }, 1500);
     };
   }
@@ -165,11 +167,13 @@ export class Net {
   sendChestPut(id: number, item: string): void { this.send({ t: 'chestPut', id, item }); }
   sendChestTake(id: number, item: string): void { this.send({ t: 'chestTake', id, item }); }
   sendThrow(): void { this.send({ t: 'throw' }); }
+  sendGrenade(): void { this.send({ t: 'grenade' }); }
   sendFish(): void { this.send({ t: 'fish' }); }
   sendTop(): void { this.send({ t: 'top' }); }
   sendLearn(skill: string): void { this.send({ t: 'learn', skill }); }
   sendSkill(which: string): void { this.send({ t: 'skill', which }); }
   sendDrink(): void { this.send({ t: 'drink' }); }
+  sendDev(key: string): void { this.send({ t: 'dev', key }); }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */
   serverNow(): number {

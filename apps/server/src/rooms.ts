@@ -2,6 +2,7 @@
 // настройками. Официальная комната есть всегда; кастомные — по запросу.
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { WIPE_PERIOD_MS } from '@p7/shared';
 import { Game, DEFAULT_CONFIG, type GameConfig } from './game.js';
 import { Db } from './db.js';
 
@@ -14,6 +15,8 @@ export interface Room {
   creatorToken: string;  // '' = система (официальная)
   createdAt: number;
   official: boolean;
+  wipeAt: number;        // время следующего вайпа (мс)
+  wipePeriodMs: number;  // длина вайп-цикла комнаты
   decayAccum?: number;   // аккумуляторы тика (per-room)
   snapAccum?: number;
 }
@@ -26,6 +29,7 @@ export interface RoomMeta {
   locked: boolean;
   difficulty: string;
   official: boolean;
+  wipeAt: number;
 }
 
 const IDLE_CLOSE_MS = 15 * 60_000; // пустая кастомная комната закрывается через 15 мин
@@ -43,10 +47,11 @@ export class RoomManager {
 
   constructor(private dbDir: string | null, private officialDbPath: string, private log?: { info: (o: unknown, m?: string) => void }) {
     // официальная комната — на существующем мировом файле (тот же мир, что был)
-    this.rooms.set('official', this.boot('official', 'ПОЛИГОН-7 · Официальный', DEFAULT_CONFIG, '', '', officialDbPath, true));
+    this.rooms.set('official', this.boot('official', 'ПОЛИГОН-7 · Официальный', DEFAULT_CONFIG, '', '', officialDbPath, true, WIPE_PERIOD_MS));
   }
 
-  private boot(id: string, name: string, config: GameConfig, password: string, creatorToken: string, dbPath: string | null, official: boolean): Room {
+  private boot(id: string, name: string, config: GameConfig, password: string, creatorToken: string, dbPath: string | null, official: boolean, wipeMs: number): Room {
+    const now = Date.now();
     let db: Db | null = null;
     try {
       db = new Db(dbPath ?? ':memory:');
@@ -55,12 +60,31 @@ export class RoomManager {
       for (const [tok, pr] of db.loadProgress()) game.saveProgress(tok, pr);
       game.restoreStructures(db.loadStructures());
       for (const [cid, cinv] of db.loadChestStorages()) game.chestStorage.set(cid, cinv);
+      // эпоха вайпа: у официалки — стойкая (в meta), у кастомных — от создания
+      let epoch = now;
+      if (official) {
+        const saved = Number(db.getMeta('wipeEpoch') ?? '0');
+        if (saved > 0) epoch = saved;
+        else db.setMeta('wipeEpoch', String(epoch));
+      }
       this.log?.info({ id, structures: game.build.list().length }, 'комната поднята');
-      return { id, name, game, db, password, creatorToken, createdAt: Date.now(), official };
+      return { id, name, game, db, password, creatorToken, createdAt: now, official, wipeAt: epoch + wipeMs, wipePeriodMs: wipeMs };
     } catch (err) {
       this.log?.info({ id, err }, 'комната без БД (in-memory)');
-      return { id, name, game: new Game(config), db: null, password, creatorToken, createdAt: Date.now(), official };
+      return { id, name, game: new Game(config), db: null, password, creatorToken, createdAt: now, official, wipeAt: now + wipeMs, wipePeriodMs: wipeMs };
     }
+  }
+
+  /** Вайп комнаты: свежий мир, обнулённая БД, новый отсчёт до следующего вайпа. */
+  wipeRoom(id: string, now: number): void {
+    const r = this.rooms.get(id);
+    if (!r) return;
+    r.db?.wipe();
+    r.game = new Game(r.game.config);
+    r.createdAt = now;
+    r.wipeAt = now + r.wipePeriodMs;
+    if (r.official && r.db) r.db.setMeta('wipeEpoch', String(now));
+    this.log?.info({ id }, 'комната вайпнута');
   }
 
   /** Публичный список для лобби. */
@@ -74,6 +98,7 @@ export class RoomManager {
         locked: r.password.length > 0,
         difficulty: difficultyLabel(r.game.config),
         official: r.official,
+        wipeAt: r.wipeAt,
       }))
       .sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0) || b.players - a.players);
   }
@@ -83,7 +108,7 @@ export class RoomManager {
   }
 
   /** Создать комнату. 1 активная кастомная комната на создателя. */
-  create(name: string, config: GameConfig, password: string, creatorToken: string):
+  create(name: string, config: GameConfig, password: string, creatorToken: string, wipeMs: number = WIPE_PERIOD_MS):
     { room: Room } | { error: string } {
     if (this.rooms.size >= MAX_ROOMS) return { error: 'Слишком много серверов, попробуй позже' };
     if (creatorToken) {
@@ -95,7 +120,7 @@ export class RoomManager {
     }
     const id = randomUUID().slice(0, 8);
     const dbPath = this.dbDir ? path.join(this.dbDir, `room-${id}.db`) : null;
-    const room = this.boot(id, name || `Сервер ${id}`, config, password, creatorToken, dbPath, false);
+    const room = this.boot(id, name || `Сервер ${id}`, config, password, creatorToken, dbPath, false, wipeMs);
     this.rooms.set(id, room);
     this.log?.info({ id, name: room.name }, 'создан сервер');
     return { room };

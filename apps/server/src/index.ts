@@ -11,11 +11,21 @@ import {
   type ClientMsg, type ServerMsg, type Inventory,
 } from '@p7/shared';
 import { RoomManager, parseRoomConfig, type Room } from './rooms.js';
+import { AuthDb } from './authdb.js';
+import {
+  signToken, verifyToken, hashPassword, verifyPassword, validEmail, validPassword,
+  verifyGoogle, verifyTelegram, authProviders,
+} from './auth.js';
 
 const PORT = Number(process.env.PORT ?? 8790);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DB_PATH = process.env.DB_PATH ?? './p7.db';
 const DB_DIR = DB_PATH.includes('/') ? path.dirname(DB_PATH) : null;
+
+// аккаунты — отдельная БД, переживает вайпы комнат
+let auth: AuthDb | null = null;
+try { auth = new AuthDb(DB_DIR ? path.join(DB_DIR, 'auth.db') : ':memory:'); }
+catch (err) { console.warn('auth db fail', err); auth = new AuthDb(':memory:'); }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDist = path.resolve(__dirname, '../../client/dist');
@@ -38,7 +48,9 @@ app.post('/rooms', async (req) => {
   const password = typeof b.password === 'string' ? b.password.slice(0, 32) : '';
   const creatorToken = typeof b.token === 'string' ? b.token.slice(0, 64) : '';
   const config = parseRoomConfig(b);
-  const res = rooms.create(name, config, password, creatorToken);
+  const wipeDaysRaw = Number(b.wipeDays);
+  const wipeDays = Number.isFinite(wipeDaysRaw) ? Math.min(50, Math.max(1, Math.round(wipeDaysRaw))) : 50;
+  const res = rooms.create(name, config, password, creatorToken, wipeDays * 86_400_000);
   if ('error' in res) return { error: res.error };
   return { id: res.room.id };
 });
@@ -57,6 +69,50 @@ app.post('/rooms/delete', async (req) => {
   r.db?.close();
   rooms.rooms.delete(roomId);
   return { ok: true };
+});
+
+// ── авторизация ──────────────────────────────────────────────
+app.get('/auth/config', async () => authProviders());
+
+/** Гость: сервер выдаёт подписанный токен со стабильным (namespaced) uid. */
+app.post('/auth/guest', async (req) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const cid = typeof b.cid === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(b.cid) ? b.cid : randomUUID();
+  const uid = 'g:' + cid;
+  return { token: signToken(uid), uid, name: null };
+});
+
+app.post('/auth/register', async (req) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (!validEmail(b.email) || !validPassword(b.password)) return { error: 'Некорректный email или пароль (мин. 6 символов)' };
+  if (auth!.findByEmail(b.email)) return { error: 'Почта уже занята — войди' };
+  const name = sanitizeName(typeof b.name === 'string' && b.name ? b.name : b.email.split('@')[0]);
+  const u = auth!.createEmailUser(b.email, hashPassword(b.password), name);
+  return { token: signToken('u:' + u.id), uid: 'u:' + u.id, name: u.name };
+});
+
+app.post('/auth/login', async (req) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (!validEmail(b.email) || typeof b.password !== 'string') return { error: 'Введи email и пароль' };
+  const u = auth!.findByEmail(b.email);
+  if (!u || !u.passhash || !verifyPassword(b.password, u.passhash)) return { error: 'Неверная почта или пароль' };
+  return { token: signToken('u:' + u.id), uid: 'u:' + u.id, name: u.name };
+});
+
+app.post('/auth/google', async (req) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const g = await verifyGoogle(b.credential);
+  if (!g) return { error: 'Google-вход недоступен или токен неверен' };
+  const u = auth!.upsertGoogle(g.sub, g.email, sanitizeName(g.name));
+  return { token: signToken('u:' + u.id), uid: 'u:' + u.id, name: u.name };
+});
+
+app.post('/auth/telegram', async (req) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const t = verifyTelegram(b);
+  if (!t) return { error: 'Telegram-вход недоступен или данные неверны' };
+  const u = auth!.upsertTelegram(t.id, sanitizeName(t.name));
+  return { token: signToken('u:' + u.id), uid: 'u:' + u.id, name: u.name };
 });
 
 app.get('/healthz', async () => ({ ok: true, rooms: rooms.rooms.size }));
@@ -137,7 +193,10 @@ wss.on('connection', (ws) => {
       if (r.password && r.password !== (typeof msg.password === 'string' ? msg.password : '')) {
         send(ws, { t: 'error', message: 'Неверный пароль сервера' }); ws.close(); return;
       }
-      token = typeof msg.token === 'string' && msg.token.length <= 64 ? msg.token : undefined;
+      // идентичность — из ПОДПИСАННОГО сервером токена (клиент не может подделать uid)
+      const sess = verifyToken(msg.token);
+      if (!sess) { send(ws, { t: 'error', message: 'Сессия истекла — обнови страницу и войди заново' }); ws.close(); return; }
+      token = sess.uid;
       const team = typeof msg.team === 'string' ? msg.team.slice(0, 24) : undefined;
       const game = r.game;
 
@@ -179,6 +238,7 @@ wss.on('connection', (ws) => {
         vitals: player.vitals,
         xp: player.progress.xp,
         skills: player.progress.skills,
+        wipeAt: r.wipeAt,
       });
       const [me] = game.snapshotPlayers().filter((p) => p.id === id);
       broadcastRoom(r.id, { t: 'joined', p: me }, id);
@@ -217,6 +277,12 @@ wss.on('connection', (ws) => {
         bc({ t: 'bag', bag: res.bag });
         if (res.outcome) handleDamageOutcome(room, id, res.outcome, 60);
       }
+    } else if (msg.t === 'grenade') {
+      const res = game.throwGrenade(id, Date.now());
+      if (res) {
+        send(ws, { t: 'inv', inv: res.inv });
+        bc({ t: 'shot', fx: res.from.x, fy: res.from.y, fz: res.from.z, tx: res.to.x, ty: res.to.y, tz: res.to.z });
+      }
     } else if (msg.t === 'fish') {
       const res = game.fish(id, Date.now());
       if (res === 'miss') send(ws, { t: 'fishmiss' });
@@ -239,6 +305,9 @@ wss.on('connection', (ws) => {
       const res = game.useSkill(id, msg.which, Date.now());
       if (res) {
         bc({ t: 'skillfx', id, which: res.which });
+        if (res.which === 'smoke' && res.until !== undefined) {
+          bc({ t: 'smoke', x: res.x!, y: res.y!, z: res.z!, until: res.until });
+        }
         const p2 = game.players.get(id);
         if (res.hp !== undefined && p2) send(ws, { t: 'hp', hp: res.hp, max: p2.maxHp });
       }
@@ -292,6 +361,11 @@ wss.on('connection', (ws) => {
       if (!text) return;
       lastChatAt = now;
       bc({ t: 'chat', from: game.players.get(id)?.name ?? '???', text });
+    } else if (msg.t === 'dev') {
+      if (process.env.ADMIN_KEY && msg.key === process.env.ADMIN_KEY) {
+        const res = game.devGiveAll(id);
+        if (res) { send(ws, { t: 'inv', inv: res.inv }); send(ws, { t: 'gear', items: res.gear }); pst(res.inv); }
+      }
     } else if (msg.t === 'ping') {
       send(ws, { t: 'pong', ts: msg.ts, time: Date.now() });
     }
@@ -310,6 +384,14 @@ wss.on('connection', (ws) => {
 
 // ── единый цикл: тикаем ВСЕ комнаты ─────────────────────────
 function tickRoom(room: Room, dt: number, nowMs: number): void {
+  // вайп-цикл: срок вышел — сносим мир и выкидываем всех (переподключатся на свежий)
+  if (nowMs >= room.wipeAt) {
+    for (const [sid, s] of sockets) {
+      if (s.roomId === room.id) { send(s.ws, { t: 'error', message: 'ВАЙП! Сервер обнулён — заходи заново' }); s.ws.close(); sockets.delete(sid); }
+    }
+    rooms.wipeRoom(room.id, nowMs);
+    return;
+  }
   const { game, db, id: roomId } = room;
   const bc = (m: ServerMsg, ex?: string): void => broadcastRoom(roomId, m, ex);
   game.tick(dt);
@@ -340,6 +422,13 @@ function tickRoom(room: Room, dt: number, nowMs: number): void {
     bc({ t: 'boom', x: boom.x, y: boom.y, z: boom.z });
     for (const id2 of boom.gone) { bc({ t: 'structGone', id: id2 }); if (db) db.deleteStructure(id2); }
     for (const h of boom.hurt) { bc({ t: 'structHp', id: h.id, hp: h.hp, max: h.max }); if (db) db.updateStructure(h.id, h.hp, !!game.build.all.get(h.id)?.open); }
+  }
+
+  for (const ex of game.tickGrenades(nowMs)) {
+    bc({ t: 'boom', x: ex.x, y: ex.y, z: ex.z });
+    for (const id2 of ex.gone) { bc({ t: 'structGone', id: id2 }); if (db) db.deleteStructure(id2); }
+    for (const h of ex.hurt) { bc({ t: 'structHp', id: h.id, hp: h.hp, max: h.max }); if (db) db.updateStructure(h.id, h.hp, !!game.build.all.get(h.id)?.open); }
+    for (const hit of ex.hits) handleDamageOutcome(room, ex.ownerId, hit, 45);
   }
 
   room.decayAccum = (room.decayAccum ?? 0) + dt;

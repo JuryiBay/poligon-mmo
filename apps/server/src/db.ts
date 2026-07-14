@@ -28,6 +28,7 @@ export class Db {
         et TEXT,
         y REAL NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
     // миграции
     try { this.db.exec('ALTER TABLE players ADD COLUMN inv_json TEXT'); } catch { /* есть */ }
@@ -152,6 +153,20 @@ export class Db {
       out.set(r.token, { xp: r.xp ?? 0, skills });
     }
     return out;
+  }
+
+  getMeta(key: string): string | null {
+    const row = this.db.prepare('SELECT v FROM meta WHERE k = ?').get(key) as { v: string } | undefined;
+    return row?.v ?? null;
+  }
+
+  setMeta(key: string, val: string): void {
+    this.db.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(key, val);
+  }
+
+  /** Вайп: снести все постройки/сундуки и обнулить прогресс игроков (аккаунты остаются). */
+  wipe(): void {
+    this.db.exec("DELETE FROM structures; UPDATE players SET wood = 0, stone = 0, inv_json = '{}', xp = 0, skills = NULL, kills = 0;");
   }
 
   close(): void {

@@ -69,6 +69,16 @@ describe('симуляция движения', () => {
     expect(rd).toBeGreaterThan(RUN_SPEED * 0.8);
   });
 
+  test('рывок (boost) ускоряет движение', () => {
+    let normal = baseState();
+    let boosted = baseState();
+    for (let i = 0; i < 60; i++) {
+      normal = simStep(normal, cmd({ my: 1 }));
+      boosted = simStep(boosted, cmd({ my: 1, boost: 1.5 }));
+    }
+    expect(Math.abs(boosted.z)).toBeGreaterThan(Math.abs(normal.z) * 1.3);
+  });
+
   test('диагональ не быстрее прямой', () => {
     let diag = baseState();
     let straight = baseState();

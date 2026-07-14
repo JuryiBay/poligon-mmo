@@ -27,7 +27,7 @@
     transform: translate(-50%, -50%); box-shadow: 0 0 5px rgba(0,0,0,.9);
   }
   .info {
-    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); left: 10px;
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 198px); left: 8px;
     font-size: 11px; color: var(--fog); background: rgba(11,15,13,.55);
     padding: 4px 8px; border-left: 2px solid var(--rust); line-height: 1.5;
   }
@@ -36,6 +36,16 @@
     position: fixed; inset: 0; z-index: 20; display: flex;
     flex-direction: column; align-items: center; justify-content: center;
     gap: 14px; background: rgba(11,15,13,.88); text-align: center; padding: 20px;
+    overflow-y: auto;
+  }
+  /* низкие экраны (телефон в ландшафте): компактно + прокрутка, чтобы кнопка входа была видна */
+  @media (max-height: 560px) {
+    #start { justify-content: flex-start; gap: 9px; padding: 14px 16px calc(env(safe-area-inset-bottom,0px) + 20px); }
+    #start h1 { font-size: 30px; }
+    #start p { font-size: 11px; line-height: 1.35; }
+    #start p br + br { display: none; }
+    #start input { padding: 8px 12px; }
+    #start button { padding: 10px 28px; }
   }
   #start h1 { font-size: clamp(34px, 9vw, 64px); letter-spacing: .04em; }
   #start h1 b { color: var(--rust); }
@@ -76,9 +86,9 @@
   #btn-atk  { right: calc(env(safe-area-inset-right, 0px) + 30px); bottom: calc(env(safe-area-inset-bottom, 0px) + 180px); width: 88px; height: 88px; font-size: 13px; border-color: rgba(224,98,45,.6); }
   /* ресурсы */
   #res {
-    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 58px;
+    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 134px); left: 8px;
     display: flex; gap: 10px; font-size: 13px;
-    background: rgba(11,15,13,.55); padding: 6px 10px; border-right: 2px solid var(--rust);
+    background: rgba(11,15,13,.55); padding: 6px 10px; border-left: 2px solid var(--rust);
   }
   #res span { display: flex; gap: 4px; align-items: center; }
   /* всплывающий +N */
@@ -126,7 +136,84 @@
     background: rgba(11,15,13,.72); color: var(--paper); font: inherit; font-size: 12px;
     margin: 0 !important; outline: none !important; cursor: pointer;
   }
-  body.touch #toolbar button { height: 40px; font-size: 13px; }
+  body.touch #toolbar button { height: 42px; min-width: 46px; padding: 0; font-size: 19px; display: grid; place-items: center; }
+  body.touch #toolbar .lbl { display: none; }
+  /* хотбар не переполняет экран */
+  #hotbar { flex-wrap: wrap; max-width: calc(100vw - 12px); }
+  body.touch .hslot { min-width: 42px; }
+  /* панель активных навыков: на телефоне — горизонтальный ряд сверху (не под кнопкой атаки) */
+  body.touch #ability-bar { flex-direction: row; top: calc(env(safe-area-inset-top, 0px) + 8px); left: 132px; right: auto; transform: none; }
+  body.touch .ability { width: 52px; height: 52px; font-size: 22px; }
+  @media (orientation: landscape) and (pointer: coarse) { #hotbar { max-width: 66vw; } }
+  /* ландшафт: на телефоне с джойстиком играем горизонтально */
+  #rotate {
+    position: fixed; inset: 0; z-index: 200; display: none;
+    flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: #0b0f0d; color: var(--paper); text-align: center; padding: 24px;
+  }
+  #rotate .ico { font-size: 68px; animation: rotWiggle 1.8s ease-in-out infinite; }
+  @keyframes rotWiggle { 0%,55%,100% { transform: rotate(0); } 75% { transform: rotate(-90deg); } }
+  body.portrait-lock #rotate { display: flex; }
+  /* ЛЕНДИНГ */
+  #landing {
+    position: fixed; inset: 0; z-index: 26; display: flex; align-items: center; justify-content: center;
+    overflow-y: auto; padding: 24px 18px;
+    background:
+      radial-gradient(120% 90% at 50% -10%, rgba(224,98,45,.16), transparent 55%),
+      linear-gradient(180deg, rgba(11,15,13,.72), rgba(11,15,13,.92) 60%, #0b0f0d);
+  }
+  #landing .lnd-grain {
+    position: absolute; inset: 0; pointer-events: none; opacity: .06; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  #landing .lnd-inner {
+    position: relative; max-width: 720px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+    animation: lndIn .7s cubic-bezier(.16,1,.3,1) both;
+  }
+  @keyframes lndIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+  .lnd-badge {
+    font-size: 11px; letter-spacing: .28em; color: var(--rust);
+    border: 1px solid rgba(224,98,45,.4); padding: 5px 14px; border-radius: 2px;
+    background: rgba(224,98,45,.06);
+  }
+  .lnd-title {
+    font-size: clamp(52px, 13vw, 128px); line-height: .92; letter-spacing: .01em; font-weight: 800;
+    color: var(--paper); text-shadow: 0 8px 40px rgba(0,0,0,.6);
+  }
+  .lnd-title span { color: var(--rust); }
+  .lnd-sub { max-width: 52ch; color: #c3cdc4; font-size: clamp(13px, 2.6vw, 16px); line-height: 1.6; }
+  .lnd-feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; margin-top: 4px; }
+  @media (max-width: 560px) { .lnd-feats { grid-template-columns: repeat(2, 1fr); } }
+  .lnd-feat {
+    display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left;
+    background: rgba(20,27,23,.6); border: 1px solid #26312a; border-left: 2px solid var(--rust);
+    padding: 9px 12px;
+  }
+  .lnd-feat b { font-size: 13px; color: var(--paper); font-weight: 700; }
+  .lnd-feat span { font-size: 11px; color: var(--fog); }
+  .lnd-cta {
+    margin-top: 8px; background: var(--rust); border: none; color: #0b0f0d; font: inherit; font-weight: 800;
+    font-size: clamp(16px, 3.5vw, 20px); letter-spacing: .08em; padding: 15px 44px; cursor: pointer;
+    box-shadow: 0 10px 30px rgba(224,98,45,.35); transition: transform .12s, box-shadow .12s;
+  }
+  .lnd-cta:hover { transform: translateY(-2px); box-shadow: 0 16px 40px rgba(224,98,45,.5); }
+  .lnd-cta:active { transform: translateY(0); }
+  .lnd-note { color: var(--fog); font-size: 11px; }
+  .lang-btn { background: rgba(20,27,23,.7); border: 1px solid #35443a; color: var(--fog); font: inherit; font-size: 12px; padding: 5px 12px; cursor: pointer; border-radius: 3px; }
+  .lang-btn.sel { border-color: var(--rust); color: var(--rust); }
+  /* прицел снайперки (оптика) */
+  #scope { position: fixed; inset: 0; z-index: 15; display: none; pointer-events: none; }
+  #scope.on { display: block; }
+  #scope .mask { position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 50%, transparent 0 min(38vh,38vw), rgba(4,6,5,.95) calc(min(38vh,38vw) + 1px)); }
+  #scope .ring { position: absolute; top: 50%; left: 50%; width: min(76vh,76vw); height: min(76vh,76vw);
+    transform: translate(-50%,-50%); border-radius: 50%; border: 5px solid #0a0c0b; box-shadow: 0 0 0 2px rgba(130,150,130,.3) inset; }
+  #scope .ch, #scope .cv { position: absolute; top: 50%; left: 50%; background: rgba(8,12,8,.8); }
+  #scope .ch { width: min(72vh,72vw); height: 2px; transform: translate(-50%,-50%); }
+  #scope .cv { height: min(72vh,72vw); width: 2px; transform: translate(-50%,-50%); }
+  #scope .dot { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; border-radius: 50%;
+    background: #c14a30; transform: translate(-50%,-50%); box-shadow: 0 0 6px rgba(193,74,48,.8); }
   #toast {
     position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%);
     background: rgba(11,15,13,.85); border: 1px solid var(--rust); color: var(--paper);
@@ -163,18 +250,41 @@
       </div>
     </div>
   </div>
+  <!-- Постоянная мини-карта в углу (клик = полная карта) -->
+  <canvas id="minimap" width="132" height="132" style="position:absolute;left:calc(env(safe-area-inset-left, 0px) + 8px);top:calc(env(safe-area-inset-top, 0px) + 8px);width:118px;height:118px;border:2px solid #35443a;border-radius:50%;background:rgba(11,15,13,.5);pointer-events:auto;cursor:pointer;z-index:11;"></canvas>
   <div id="hotbar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 6px);transform:translateX(-50%);display:flex;gap:5px;">
     <button class="hslot sel" data-tool="axe" style="pointer-events:auto;">1 🪓</button>
     <button class="hslot" data-tool="spear" style="pointer-events:auto;">2 🔱</button>
     <button class="hslot" data-tool="bow" style="pointer-events:auto;">3 🏹<i id="arrow-n">0</i></button>
     <button class="hslot" data-tool="revolver" style="pointer-events:auto;">4 🔫<i id="bullet-n">0</i></button>
+    <button class="hslot" data-tool="sniper" style="pointer-events:auto;">5 🎯<i id="sniper-n">0</i></button>
+    <button class="hslot" data-tool="rifle" style="pointer-events:auto;">6 🔫<i id="rifle-n">0</i></button>
     <button id="btn-eat" style="pointer-events:auto;" class="hslot">🫐<i id="berry-n">0</i></button>
     <button id="btn-drink" style="pointer-events:auto;display:none;" class="hslot">💧 ПИТЬ</button>
     <button id="btn-cook" style="pointer-events:auto;display:none;" class="hslot">🍳 ЖАРИТЬ ВСЁ</button>
     <button id="btn-bomb" style="pointer-events:auto;" class="hslot none">💣<i>0</i></button>
-    <button id="btn-berserk" style="pointer-events:auto;" class="hslot" title="Берсерк (Z)">⚔️<i>Z</i></button>
-    <button id="btn-heal" style="pointer-events:auto;" class="hslot" title="Лечение (X)">➕<i>X</i></button>
+    <button id="btn-grenade" style="pointer-events:auto;" class="hslot none" title="Граната (T)">🧨<i>0</i></button>
   </div>
+  <!-- Панель активных навыков: крупные кнопки справа, только изученные, с кулдауном -->
+  <div id="ability-bar" style="position:absolute;right:calc(env(safe-area-inset-right, 0px) + 8px);top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px;z-index:12;pointer-events:none;"></div>
+  <style>
+    .ability {
+      position: relative; width: 60px; height: 60px; border-radius: 50%;
+      background: rgba(11,15,13,.78); border: 2px solid #e0622d; color: var(--paper);
+      font-size: 26px; cursor: pointer; pointer-events: auto; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 2px 10px rgba(0,0,0,.5);
+    }
+    .ability .key {
+      position: absolute; bottom: 2px; right: 5px; font-size: 11px; color: var(--fog); font-weight: 700;
+    }
+    .ability .cd {
+      position: absolute; left: 0; bottom: 0; width: 100%; background: rgba(0,0,0,.6);
+      pointer-events: none; height: 0%;
+    }
+    .ability.ready:active { transform: scale(.92); }
+    .ability:not(.ready) { border-color: #4a4f4c; filter: grayscale(.6); }
+  </style>
   <style>
     .hslot {
       position: relative; min-width: 46px; height: 42px; font: inherit; font-size: 15px;
@@ -207,7 +317,7 @@
       </div>
       <div style="display:flex;flex-direction:column;gap:5px;">
         <div style="font-size:10px;letter-spacing:.15em;color:var(--fog);">РЮКЗАК</div>
-        <div id="inv-grid" style="display:grid;grid-template-columns:repeat(5,52px);gap:5px;"></div>
+        <div id="inv-grid" style="display:grid;grid-template-columns:repeat(6,52px);gap:5px;"></div>
       </div>
     </div>
     <div style="font-size:10px;color:var(--fog);border-top:1px dashed #35443a;padding-top:6px;">
@@ -240,7 +350,7 @@
       style="display:none;pointer-events:auto;width:100%;background:rgba(11,15,13,.8);border:1px solid #35443a;color:var(--paper);font:inherit;padding:6px 8px;">
   </div>
   <button id="btn-chat" class="tbtn touch-only" style="left:10px;bottom:calc(env(safe-area-inset-bottom, 0px) + 180px);width:46px;height:46px;">💬</button>
-  <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐 СТРОЙКА [B]</button>
+  <button id="btn-build" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 230px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">📐<span class="lbl"> СТРОЙКА [B]</span></button>
   <div id="build-bar" style="position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);transform:translateX(-50%);gap:6px;">
     <button class="piece" data-kind="foundation" data-tip="Основа дома. Ставится на землю (зелёные клетки). Пристройки сами выравниваются по высоте.">⬛ Фундамент<br><span>100 🪵</span></button>
     <button class="piece" data-kind="wall" data-tip="Ставится на КРАЙ фундамента — целься в жёлтые рёбра.">🧱 Стена<br><span>50 🪵</span></button>
@@ -262,19 +372,24 @@
     <div id="top-list" style="display:flex;flex-direction:column;font-size:13px;"></div>
     <button id="top-close" style="pointer-events:auto;background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:8px;cursor:pointer;">ЗАКРЫТЬ</button>
   </div>
-  <button id="btn-skills" style="pointer-events:auto;position:absolute;top:0;right:900px;height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🌟 [K]<span id="skill-badge" style="display:none;color:#d8c93a;margin-left:3px;"></span></button>
-  <button id="btn-top" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 720px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🏆 [L]</button>
-  <button id="btn-inv" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 620px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🎒 [TAB]</button>
-  <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺 КАРТА [M]</button>
-  <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨 КРАФТ [C]</button>
+  <button id="btn-skills" style="pointer-events:auto;position:absolute;top:0;right:900px;height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🌟<span class="lbl"> [K]</span><span id="skill-badge" style="display:none;color:#d8c93a;margin-left:3px;"></span></button>
+  <button id="btn-top" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 720px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🏆<span class="lbl"> [L]</span></button>
+  <button id="btn-inv" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 620px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🎒<span class="lbl"> [TAB]</span></button>
+  <button id="btn-map" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 490px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🗺<span class="lbl"> КАРТА [M]</span></button>
+  <button id="btn-craft" style="pointer-events:auto;position:absolute;top:calc(env(safe-area-inset-top, 0px) + 8px);right:calc(env(safe-area-inset-right, 0px) + 360px);height:38px;padding:0 12px;border-radius:8px;border:1px solid #35443a;background:rgba(11,15,13,.55);color:var(--fog);font:inherit;font-size:12px;">🔨<span class="lbl"> КРАФТ [C]</span></button>
   <div id="craft-panel" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);flex-direction:column;gap:8px;background:#141b17;border:1px solid #35443a;padding:18px 22px;width:min(320px,88vw);">
     <div style="font-size:14px;letter-spacing:.1em;color:var(--rust);">🔨 КРАФТ <span id="craft-have" style="float:right;color:var(--fog);font-size:11px;"></span></div>
     <button class="craft-item" data-recipe="spear" style="pointer-events:auto;">🔱 Копьё — <span>80 🪵 10 🪨</span> · урон 40</button>
     <button class="craft-item" data-recipe="bow" style="pointer-events:auto;">🏹 Лук — <span>200 🪵</span> · ⚙</button>
     <button class="craft-item" data-recipe="arrow" style="pointer-events:auto;">➶ Стрелы ×5 — <span>25 🪵 10 🪨</span> · ⚙</button>
-    <button class="craft-item" data-recipe="bomb" style="pointer-events:auto;">💣 Сатчель-бомба — <span>200 🪵 150 🪨</span> · ⚙</button>
+    <button class="craft-item" data-recipe="gunpowder" style="pointer-events:auto;">🧪 Порох ×10 — <span>30 🪵 50 🪨</span> · ⚙</button>
+    <button class="craft-item" data-recipe="bomb" style="pointer-events:auto;">💣 Сатчель-бомба — <span>200 🪵 30 🧪</span> · ⚙</button>
     <button class="craft-item" data-recipe="revolver" style="pointer-events:auto;">🔫 Револьвер — <span>100 🪵 250 🪨</span> · ⚙</button>
-    <button class="craft-item" data-recipe="bullet" style="pointer-events:auto;">•• Патроны ×5 — <span>20 🪵 60 🪨</span> · ⚙</button>
+    <button class="craft-item" data-recipe="bullet" style="pointer-events:auto;">•• Патроны ×5 — <span>40 🪨 5 🧪</span> · ⚙</button>
+    <button class="craft-item" data-recipe="grenade" style="pointer-events:auto;">🧨 Граната Ф-1 — <span>40 🪨 20 🧪</span> · ⚙</button>
+    <button class="craft-item" data-recipe="rifle" style="pointer-events:auto;">🔫 Автомат — <span>150 🪵 300 🪨 60 🧪</span> · ⚙ автоогонь</button>
+    <button class="craft-item" data-recipe="sniper" style="pointer-events:auto;">🎯 Снайперка — <span>250 🪵 400 🪨 40 🧪</span> · ⚙ урон 90</button>
+    <button class="craft-item" data-recipe="sniperammo" style="pointer-events:auto;">🎯• Снайп-патроны ×5 — <span>60 🪨 12 🧪</span> · ⚙</button>
     <button class="craft-item" data-recipe="hat" style="pointer-events:auto;">🧢 Ушанка — <span>1 🐾 10 🪵</span> · греет</button>
     <button class="craft-item" data-recipe="boots" style="pointer-events:auto;">🥾 Сапоги — <span>1 🐾 10 🪵</span></button>
     <button class="craft-item" data-recipe="pants" style="pointer-events:auto;">👖 Штаны — <span>2 🐾 15 🪵</span> · ⚙</button>
@@ -314,22 +429,64 @@
   <button id="btn-set">⚙</button>
 </div>
 
-<div id="start">
-  <h1>ПОЛИГОН<b>‑7</b></h1>
-  <p>Секретный советский полигон в тайге. Выживи. Построй. Удержи.<br><br>
-     <b style="color:#e8e4d8">ПК:</b> WASD + мышь · ЛКМ — бить/ставить · Shift — бег · Space — прыжок<br>
-     B — стройка · C — крафт · TAB — инвентарь · E — взять/пить · F — есть<br>
-     <b style="color:#e8e4d8">Телефон:</b> левый палец — джойстик, правый — камера, кнопка АТАКА<br><br>
-     Руби лес и камни → крафти копьё и лук → строй дом с костром →<br>
-     ешь ягоды, пей у воды, грейся у огня — ночь и север убивают.</p>
-  <input id="name" maxlength="24" placeholder="Позывной" autocomplete="off">
-  <input id="team" maxlength="24" placeholder="Код отряда (не обязательно)" autocomplete="off" style="font-size:13px;">
-  <div style="color:var(--fog);font-size:11px;max-width:40ch;">У кого одинаковый код отряда — общие двери, сундуки и Опорный пункт, и вы не раните друг друга</div>
-  <div id="server-pick" style="display:flex;flex-direction:column;gap:6px;align-items:center;">
-    <div style="color:var(--fog);font-size:12px;">Сервер: <b id="sel-server" style="color:var(--paper)">ПОЛИГОН-7 · Официальный</b></div>
-    <button id="btn-lobby" style="background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:13px;padding:8px 18px;cursor:pointer;">🌐 Выбрать / создать сервер</button>
+<div id="landing">
+  <div class="lnd-grain"></div>
+  <div class="lnd-inner">
+    <div class="lnd-badge" data-i18n="lnd.badge">СЕКРЕТНЫЙ ОБЪЕКТ · ТАЙГА · 195X</div>
+    <h1 class="lnd-title">ПОЛИГОН<span>‑7</span></h1>
+    <p class="lnd-sub" data-i18n="lnd.sub">Заброшенный советский испытательный полигон.</p>
+    <div class="lnd-feats">
+      <div class="lnd-feat"><b data-i18n="lnd.feat.gather.t">🪓 Добыча</b><span data-i18n="lnd.feat.gather.d">лес, камень, шкуры, руда</span></div>
+      <div class="lnd-feat"><b data-i18n="lnd.feat.base.t">🏠 База</b><span data-i18n="lnd.feat.base.d">стройка, двери, шкаф, рейды</span></div>
+      <div class="lnd-feat"><b data-i18n="lnd.feat.arsenal.t">🔫 Арсенал</b><span data-i18n="lnd.feat.arsenal.d">лук, револьвер, снайперка, автомат, гранаты</span></div>
+      <div class="lnd-feat"><b data-i18n="lnd.feat.pvp.t">⚔ PvP + PvE</b><span data-i18n="lnd.feat.pvp.d">отряды, монстры, монументы, лут</span></div>
+      <div class="lnd-feat"><b data-i18n="lnd.feat.level.t">📈 Прокачка</b><span data-i18n="lnd.feat.level.d">XP, древо навыков, активки</span></div>
+      <div class="lnd-feat"><b data-i18n="lnd.feat.server.t">🌐 Свой сервер</b><span data-i18n="lnd.feat.server.d">лобби, пароль, вайп-цикл</span></div>
+    </div>
+    <button id="lnd-play" class="lnd-cta" data-i18n="lnd.play">🎮 НАЧАТЬ ИГРУ</button>
+    <div class="lnd-note" data-i18n="lnd.note">Бесплатно · играется в браузере и на телефоне</div>
+    <div style="display:flex;gap:6px;margin-top:4px;">
+      <button class="lang-btn" data-lang="ru">RU</button>
+      <button class="lang-btn" data-lang="en">EN</button>
+    </div>
   </div>
-  <button id="play">ВЫСАДИТЬСЯ</button>
+</div>
+<div id="auth" style="position:fixed;inset:0;z-index:25;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(11,15,13,.94);text-align:center;padding:20px;overflow-y:auto;">
+  <h1 style="font-size:clamp(30px,8vw,56px);letter-spacing:.04em;">ПОЛИГОН<b style="color:var(--rust)">‑7</b></h1>
+  <div style="color:var(--fog);font-size:13px;" data-i18n="auth.tagline">Войди, чтобы сохранять прогресс и базу</div>
+  <div id="auth-box" style="display:flex;flex-direction:column;gap:9px;width:min(320px,90vw);background:#141b17;border:1px solid #35443a;padding:18px;">
+    <div style="display:flex;gap:6px;">
+      <button id="auth-tab-login" class="auth-tab" style="flex:1;" data-i18n="auth.login">Вход</button>
+      <button id="auth-tab-reg" class="auth-tab" style="flex:1;" data-i18n="auth.reg">Регистрация</button>
+    </div>
+    <input id="auth-email" type="email" placeholder="Email" data-i18n-ph="auth.email" autocomplete="username" style="background:#0b0f0d;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:14px;padding:9px 11px;">
+    <input id="auth-pass" type="password" placeholder="Пароль" data-i18n-ph="auth.pass" autocomplete="current-password" style="background:#0b0f0d;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:14px;padding:9px 11px;">
+    <input id="auth-name" maxlength="24" placeholder="Позывной (для регистрации)" data-i18n-ph="auth.name" style="display:none;background:#0b0f0d;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:14px;padding:9px 11px;">
+    <button id="auth-submit" style="background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:11px;cursor:pointer;">ВОЙТИ</button>
+    <div id="auth-error" style="color:#c9503e;font-size:12px;min-height:14px;"></div>
+    <div id="auth-oauth" style="display:flex;flex-direction:column;gap:8px;">
+      <div style="color:var(--fog);font-size:11px;" data-i18n="auth.or">или</div>
+      <div id="auth-google" style="display:none;justify-content:center;"></div>
+      <button id="auth-tg" style="display:none;background:#2aabee;border:none;color:#fff;font:inherit;font-weight:700;padding:10px;cursor:pointer;" data-i18n="auth.tg">✈ Через Telegram</button>
+    </div>
+  </div>
+  <button id="auth-guest" style="background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:13px;padding:9px 20px;cursor:pointer;" data-i18n="auth.guest">👤 Играть гостём</button>
+  <style>
+    .auth-tab { background:#1c2620;border:1px solid #35443a;color:var(--fog);font:inherit;font-size:13px;padding:8px;cursor:pointer; }
+    .auth-tab.sel { border-color:var(--rust);color:var(--rust); }
+  </style>
+</div>
+<div id="start" style="display:none;">
+  <h1>ПОЛИГОН<b>‑7</b></h1>
+  <p data-i18n-html="start.help"></p>
+  <input id="name" maxlength="24" placeholder="Позывной" data-i18n-ph="start.callsign" autocomplete="off">
+  <input id="team" maxlength="24" placeholder="Код отряда (не обязательно)" data-i18n-ph="start.team" autocomplete="off" style="font-size:13px;">
+  <div style="color:var(--fog);font-size:11px;max-width:40ch;" data-i18n="start.teamnote">У кого одинаковый код отряда — общие двери, сундуки и Опорный пункт, и вы не раните друг друга</div>
+  <div id="server-pick" style="display:flex;flex-direction:column;gap:6px;align-items:center;">
+    <div style="color:var(--fog);font-size:12px;"><span data-i18n="start.server">Сервер:</span> <b id="sel-server" style="color:var(--paper)">ПОЛИГОН-7 · Официальный</b></div>
+    <button id="btn-lobby" style="background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:13px;padding:8px 18px;cursor:pointer;" data-i18n="start.lobby">🌐 Выбрать / создать сервер</button>
+  </div>
+  <button id="play" data-i18n="start.play">ВЫСАДИТЬСЯ</button>
 </div>
 <div id="lobby" style="position:fixed;inset:0;z-index:21;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(11,15,13,.94);padding:20px;">
   <div style="font-size:clamp(20px,5vw,32px);color:var(--rust);letter-spacing:.06em;">🌐 СЕРВЕРЫ ПОЛИГОНА</div>
@@ -346,6 +503,12 @@
     <label style="font-size:12px;color:var(--fog);">Сложность (звери): <b id="cr-diff-v">норма</b><input id="cr-diff" type="range" min="0.2" max="3" step="0.2" value="1" style="width:100%;accent-color:var(--rust);"></label>
     <label style="font-size:12px;color:var(--fog);">Насыщенность ресурсов: <b id="cr-res-v">×1</b><input id="cr-res" type="range" min="0.5" max="5" step="0.5" value="1" style="width:100%;accent-color:var(--rust);"></label>
     <label style="font-size:12px;color:var(--fog);">Скорость прокачки: <b id="cr-xp-v">×1</b><input id="cr-xp" type="range" min="0.5" max="5" step="0.5" value="1" style="width:100%;accent-color:var(--rust);"></label>
+    <label style="font-size:12px;color:var(--fog);">Вайп-цикл: <b id="cr-wipe-v">50 дней</b><input id="cr-wipe" type="range" min="2" max="50" step="1" value="50" style="width:100%;accent-color:var(--rust);"></label>
+    <div style="display:flex;gap:6px;">
+      <button type="button" class="wipe-preset" data-days="2" style="flex:1;background:#1c2620;border:1px solid #35443a;color:var(--fog);font:inherit;font-size:11px;padding:6px;cursor:pointer;">🏖 Выходные (2д)</button>
+      <button type="button" class="wipe-preset" data-days="7" style="flex:1;background:#1c2620;border:1px solid #35443a;color:var(--fog);font:inherit;font-size:11px;padding:6px;cursor:pointer;">📅 Неделя</button>
+      <button type="button" class="wipe-preset" data-days="50" style="flex:1;background:#1c2620;border:1px solid #35443a;color:var(--fog);font:inherit;font-size:11px;padding:6px;cursor:pointer;">🏔 Хардкор (50д)</button>
+    </div>
     <input id="cr-pass" maxlength="32" placeholder="Пароль (пусто = открытый)" style="background:#0b0f0d;border:1px solid #35443a;color:var(--paper);font:inherit;font-size:14px;padding:8px 10px;">
     <button id="cr-submit" style="background:var(--rust);border:none;color:#0b0f0d;font:inherit;font-weight:700;padding:10px;cursor:pointer;">СОЗДАТЬ И ВОЙТИ</button>
     <div id="cr-error" style="color:#c9503e;font-size:12px;"></div>
@@ -354,14 +517,15 @@
 
 <div id="settings">
   <div class="panel">
-    <h2>УПРАВЛЕНИЕ</h2>
-    <label>Чувствительность камеры: <span id="sens-val"></span>
+    <h2 data-i18n="set.title">УПРАВЛЕНИЕ</h2>
+    <div class="row"><span data-i18n="set.lang">Язык / Language</span><span style="display:flex;gap:6px;"><button class="lang-btn" data-lang="ru">RU</button><button class="lang-btn" data-lang="en">EN</button></span></div>
+    <label><span data-i18n="set.sens">Чувствительность камеры:</span> <span id="sens-val"></span>
       <input type="range" id="sens" min="0.3" max="3" step="0.1">
     </label>
-    <div class="row"><span>Инверсия Y</span><input type="checkbox" id="invy"></div>
-    <div class="row"><span>Эко-режим (слабый телефон)<br><small style="color:var(--fog)">вступит после перезахода</small></span><input type="checkbox" id="lowq"></div>
-    <button id="btn-edit-layout" class="touch-only" style="pointer-events:auto;background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;padding:8px;cursor:pointer;">✥ РЕДАКТОР КНОПОК</button>
-    <button id="set-close">ГОТОВО</button>
+    <div class="row"><span data-i18n="set.invy">Инверсия Y</span><input type="checkbox" id="invy"></div>
+    <div class="row"><span data-i18n-html="set.eco">Эко-режим (слабый телефон)<br><small style="color:var(--fog)">вступит после перезахода</small></span><input type="checkbox" id="lowq"></div>
+    <button id="btn-edit-layout" class="touch-only" style="pointer-events:auto;background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;padding:8px;cursor:pointer;" data-i18n="set.editbtns">✥ РЕДАКТОР КНОПОК</button>
+    <button id="set-close" data-i18n="set.done">ГОТОВО</button>
   </div>
 </div>
 
@@ -387,12 +551,19 @@
   <div style="font-size:20px;color:var(--rust);letter-spacing:.1em;">⟳ ПЕРЕПОДКЛЮЧЕНИЕ…</div>
   <div style="color:var(--fog);font-size:12px;">связь оборвалась, возвращаемся в игру — не закрывай</div>
 </div>
-<div id="goals" style="position:absolute;left:10px;top:calc(env(safe-area-inset-top, 0px) + 62px);display:none;background:rgba(11,15,13,.72);border-left:3px solid var(--rust);padding:8px 12px;font-size:12px;line-height:1.8;z-index:11;">
+<div id="goals" style="position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top, 0px) + 58px);max-width:min(320px,84vw);display:none;background:rgba(11,15,13,.72);border-left:3px solid var(--rust);padding:8px 12px;font-size:12px;line-height:1.6;z-index:11;text-align:left;">
   <div style="color:var(--rust);letter-spacing:.08em;margin-bottom:2px;">🎯 ПЕРВЫЕ ШАГИ</div>
   <div id="goal1"></div><div id="goal2"></div><div id="goal3"></div>
 </div>
 <div id="night-timer" style="position:absolute;left:50%;top:calc(env(safe-area-inset-top, 0px) + 8px);transform:translateX(-50%);font-size:12px;color:var(--fog);background:rgba(11,15,13,.5);padding:3px 10px;z-index:11;"></div>
+<div id="wipe-timer" style="position:absolute;left:8px;top:calc(env(safe-area-inset-top, 0px) + 172px);font-size:11px;color:#c9a15f;background:rgba(11,15,13,.5);padding:3px 8px;z-index:11;"></div>
 <div id="toast"></div>
+<div id="scope"><div class="mask"></div><div class="ring"></div><div class="ch"></div><div class="cv"></div><div class="dot"></div></div>
+<div id="rotate">
+  <div class="ico">📱</div>
+  <div style="font-size:19px;font-weight:700;letter-spacing:.04em;" data-i18n-html="ui.rotate">Поверни телефон<br>горизонтально</div>
+  <div style="color:var(--fog);font-size:13px;max-width:30ch;" data-i18n="ui.rotate.note">ПОЛИГОН‑7 с джойстиком играется в ландшафте</div>
+</div>
 
 <script type="module" src="/src/main.ts"></script>
 </body>
