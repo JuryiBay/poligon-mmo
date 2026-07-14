@@ -14,10 +14,10 @@ interface SnapPoint {
   moving: boolean;
 }
 
-// ── предзагрузка анимированного персонажа (KayKit Rogue_Hooded, CC0) ──
+// ── предзагрузка анимированного персонажа ──
 let soldierAsset: { scene: THREE.Group; animations: THREE.AnimationClip[] } | null = null;
 const soldierWaiters: Array<() => void> = [];
-new GLTFLoader().load('/models/hero.glb', (g) => {
+new GLTFLoader().load('/models/soldier.glb', (g) => {
   soldierAsset = { scene: g.scene, animations: g.animations };
   for (const f of soldierWaiters) f();
   soldierWaiters.length = 0;
@@ -37,7 +37,6 @@ interface Avatar {
   ranged: boolean;
   name: string;
   color: THREE.Color;
-  slotOnBone?: boolean;
   // кубик-аватар:
   legL?: THREE.Group; legR?: THREE.Group; armL?: THREE.Group; armR?: THREE.Group;
   phase: number;
@@ -54,8 +53,6 @@ interface Avatar {
   actIdle?: THREE.AnimationAction | null;
   actWalk?: THREE.AnimationAction | null;
   actRun?: THREE.AnimationAction | null;
-  actMelee?: THREE.AnimationAction | null;
-  actShoot?: THREE.AnimationAction | null;
   curAnim?: string;
   flashMats?: THREE.MeshStandardMaterial[];
   modelScale?: number;
@@ -73,10 +70,9 @@ function makeSoldierAvatar(p: NetPlayer, shadows: boolean): Avatar {
   const scale = 1.85 / h;
   root.scale.setScalar(scale);
   root.position.y = -bbox.min.y * scale;
-  root.rotation.y = Math.PI; // KayKit-герой нативно смотрит в +Z, игровой yaw=0 = -Z
+  // Soldier.glb смотрит в -Z нативно — доп. разворот не нужен (иначе спиной вперёд)
   const flashMats: THREE.MeshStandardMaterial[] = [];
   root.traverse((o) => {
-    if (/knife|crossbow|throwable/i.test(o.name)) o.visible = false; // встроенные пропы KayKit — прячем
     const m = o as THREE.Mesh;
     if (m.isMesh) {
       m.castShadow = shadows;
@@ -89,42 +85,19 @@ function makeSoldierAvatar(p: NetPlayer, shadows: boolean): Avatar {
   group.add(root);
 
   const mixer = new THREE.AnimationMixer(root);
-  // точное имя приоритетнее подстроки (иначе 'idle' ловит '2H_Melee_Idle' и т.п.)
-  const clip = (exact: string, sub: string) =>
-    soldierAsset!.animations.find((c) => c.name === exact)
-    ?? soldierAsset!.animations.find((c) => c.name.toLowerCase().includes(sub))
-    ?? null;
-  const cIdle = clip('Idle', 'idle'), cWalk = clip('Walking_A', 'walk'), cRun = clip('Running_A', 'run');
-  const cMelee = clip('1H_Melee_Attack_Chop', 'melee_attack');
-  const cShoot = clip('2H_Ranged_Shoot', 'ranged_shoot');
+  const clip = (n: string) => soldierAsset!.animations.find((c) => c.name.toLowerCase().includes(n)) ?? null;
+  const cIdle = clip('idle'), cWalk = clip('walk'), cRun = clip('run');
   const actIdle = cIdle ? mixer.clipAction(cIdle) : null;
   const actWalk = cWalk ? mixer.clipAction(cWalk) : null;
   const actRun = cRun ? mixer.clipAction(cRun) : null;
-  const mkOnce = (c: THREE.AnimationClip | null, speed: number) => {
-    if (!c) return null;
-    const a = mixer.clipAction(c);
-    a.setLoop(THREE.LoopOnce, 1);
-    a.timeScale = speed;
-    return a;
-  };
-  const actMelee = mkOnce(cMelee, 1.7);
-  const actShoot = mkOnce(cShoot, 1.5);
   if (actIdle) { actIdle.play(); actIdle.setEffectiveWeight(1); }
 
-  // оружие: у KayKit-рига есть спец-кость handslot.r — цепляем слот прямо к ней
+  // оружие: слот в группе, каждый кадр тянется к позиции правой кисти (правильный размер)
   let hand: THREE.Object3D | null = null;
-  // NB: GLTFLoader вырезает точки из имён узлов: 'hand.r' → 'handr'
-  root.traverse((o) => { if (!hand && /^hand\.?r$|righthand$/i.test(o.name)) hand = o; });
+  root.traverse((o) => { if (!hand && /righthand$/i.test(o.name)) hand = o; });
   const heldSlot = new THREE.Group();
-  let slotOnBone = false;
-  if (hand) {
-    (hand as THREE.Object3D).add(heldSlot);
-    heldSlot.scale.setScalar(1 / scale); // компенсация масштаба root, чтобы cfg.len оставался в метрах
-    slotOnBone = true;
-  } else {
-    heldSlot.position.set(0.24, 1.2, -0.12);
-    group.add(heldSlot);
-  }
+  heldSlot.position.set(0.24, 1.2, -0.12); // старт до первого трекинга
+  group.add(heldSlot);
 
   group.add(makeNameSprite(p.name));
   const shield = new THREE.Mesh(
@@ -133,32 +106,13 @@ function makeSoldierAvatar(p: NetPlayer, shadows: boolean): Avatar {
   shield.position.y = 1.0; shield.visible = false;
   group.add(shield);
 
-  const av: Avatar = {
+  return {
     kind: 'soldier', group, buffer: [], lastMoving: false, flash: 0, shield,
     toolChar: '', heldSlot, actT: 0, wasAct: false, ranged: false, phase: 0,
     name: p.name, color: new THREE.Color(p.color), gearStr: '',
-    mixer, actIdle, actWalk, actRun, actMelee, actShoot, curAnim: 'idle',
-    flashMats, modelScale: scale, handBone: hand, slotOnBone,
+    mixer, actIdle, actWalk, actRun, curAnim: 'idle', flashMats, modelScale: scale,
+    handBone: hand,
   };
-  // после one-shot атаки вернуть локомоцию
-  mixer.addEventListener('finished', (e) => {
-    if (e.action !== actMelee && e.action !== actShoot) return;
-    const loco = av.curAnim === 'run' ? av.actRun : av.actIdle;
-    loco?.reset(); loco?.setEffectiveWeight(1); loco?.fadeIn(0.12); loco?.play();
-  });
-  return av;
-}
-
-/** Один проигрыш атаки на герое (замах/выстрел), локомоция приглушается и вернётся по finished. */
-function playHeroAttack(av: Avatar): void {
-  const atk = av.ranged ? av.actShoot : av.actMelee;
-  if (!atk) return;
-  const loco = av.curAnim === 'run' ? av.actRun : av.actIdle;
-  loco?.fadeOut(0.08);
-  atk.reset();
-  atk.setEffectiveWeight(1);
-  atk.fadeIn(0.05);
-  atk.play();
 }
 
 // char → id модели + длина(м)/поворот для крепления в кисти (mount уже повёрнут на x=π/2)
@@ -171,18 +125,8 @@ const HELD_GLB: Record<string, { id: string; len: number; rot: [number, number, 
   k: { id: 'rifle',    len: 0.72, rot: [-Math.PI / 2, Math.PI / 2, 0] },
 };
 
-// посадка в кисти KayKit-героя (кость handr): рукоять вдоль Y слота, остриё/ствол вперёд
-const HERO_GRIP: Record<string, { rot: [number, number, number]; pos: [number, number, number] }> = {
-  a: { rot: [0, Math.PI / 2, 0], pos: [0, -0.12, 0] },
-  s: { rot: [0, Math.PI / 2, Math.PI], pos: [0, 0.1, 0] },
-  w: { rot: [0, Math.PI / 2, 0], pos: [0, 0, 0] },
-  r: { rot: [0, Math.PI / 2, 0], pos: [0, 0, 0] },
-  n: { rot: [0, Math.PI / 2, 0], pos: [0, 0, -0.1] },
-  k: { rot: [0, Math.PI / 2, 0], pos: [0, 0, -0.08] },
-};
-
 /** Маленькая модель оружия в руке (для вида на других игроков). Процедурный фолбэк + GLB-замена. */
-function makeHeldTool(char: string, heroGrip = false): THREE.Group {
+function makeHeldTool(char: string): THREE.Group {
   const g = new THREE.Group();
   const cfg = HELD_GLB[char];
   if (cfg) {
@@ -190,13 +134,7 @@ function makeHeldTool(char: string, heroGrip = false): THREE.Group {
       for (const c of [...g.children]) { g.remove(c); disposeObject(c); }
       const m = cloneWeapon(a);
       m.scale.setScalar(cfg.len);
-      const grip = heroGrip ? HERO_GRIP[char] : undefined;
-      // временный хук подбора посадки (hero-test): window.__toolRot/__toolPos
-      const ov = (window as unknown as { __toolRot?: [number, number, number]; __toolPos?: [number, number, number] });
-      const rot = ov.__toolRot ?? grip?.rot ?? cfg.rot;
-      m.rotation.set(rot[0], rot[1], rot[2]);
-      const pos = ov.__toolPos ?? grip?.pos;
-      if (pos) m.position.set(pos[0], pos[1], pos[2]);
+      m.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
       g.add(m);
     });
   }
@@ -418,15 +356,12 @@ export class RemotePlayers {
         av.toolChar = tc;
         av.ranged = tc === 'w' || tc === 'r' || tc === 'n' || tc === 'k';
         for (const c of [...av.heldSlot.children]) { av.heldSlot.remove(c); disposeObject(c); }
-        const tool = makeHeldTool(tc, av.kind === 'soldier' && av.slotOnBone);
-        if (av.kind === 'soldier') { tool.position.set(0, 0, 0); tool.rotation.set(0, 0, 0); } // посадка задана HERO_GRIP внутри
+        const tool = makeHeldTool(tc);
+        if (av.kind === 'soldier') { tool.position.set(0, 0, 0); tool.rotation.set(0, 0, 0); } // стволом вперёд (-Z)
         av.heldSlot.add(tool);
       }
       // импульс действия — запускаем анимацию замаха/выстрела
-      if (p.act && !av.wasAct) {
-        av.actT = av.ranged ? 0.22 : 0.32;
-        if (av.kind === 'soldier') playHeroAttack(av);
-      }
+      if (p.act && !av.wasAct) av.actT = av.ranged ? 0.22 : 0.32;
       av.wasAct = !!p.act;
       const g = p.g ?? '';
       if (av.kind === 'box' && g !== av.gearStr) {
@@ -474,8 +409,14 @@ export class RemotePlayers {
 
       if (av.kind === 'soldier') {
         av.mixer!.update(dt);
-        // слот на кости handslot.r едет с анимацией сам; фолбэк — фикс-позиция перед корпусом
-        if (!av.slotOnBone) av.heldSlot.position.set(0.16, 1.12, -0.34);
+        // оружие «наготове» перед корпусом (чётко видно) + лёгкое следование за кистью
+        if (av.handBone) {
+          av.handBone.getWorldPosition(_handV);
+          av.group.worldToLocal(_handV);
+          av.heldSlot.position.set(0.16 + _handV.x * 0.3, 1.12 + _handV.y * 0.12, -0.34);
+        } else {
+          av.heldSlot.position.set(0.16, 1.12, -0.34);
+        }
         const want = av.lastMoving ? 'run' : 'idle';
         if (want !== av.curAnim) {
           av.curAnim = want;
