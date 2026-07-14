@@ -189,18 +189,28 @@ export function buildStructureMesh(
     return fire;
   }
   if (kind === 'foundation') {
-    g.add(box(CELL, 0.3, CELL, m1, 0, -0.15, 0, shadows));
+    // дощатый настил: 4 бруса с чередованием тона (вид Veloren)
+    for (let i = 0; i < 4; i++) {
+      g.add(box(CELL / 4 - 0.03, 0.3, CELL, i % 2 ? m2 : m1, -CELL / 2 + CELL / 8 + (i * CELL) / 4, -0.15, 0, shadows));
+    }
     g.position.set(gx * CELL, y, gz * CELL);
     return g;
   }
   if (kind === 'ceiling') {
-    g.add(box(CELL, 0.16, CELL, m1, 0, 0.08, 0, shadows));
+    for (let i = 0; i < 4; i++) {
+      g.add(box(CELL / 4 - 0.03, 0.16, CELL, i % 2 ? m2 : m1, -CELL / 2 + CELL / 8 + (i * CELL) / 4, 0.08, 0, shadows));
+    }
     g.position.set(gx * CELL, y, gz * CELL);
     return g;
   }
   // стена или проём: строим вдоль X, затем поворачиваем для 'v'
   if (kind === 'wall') {
-    g.add(box(CELL, WALL_H, 0.22, m2, 0, WALL_H / 2, 0, shadows));
+    // сруб: горизонтальные брусья с чередованием тона и лёгким рельефом
+    const logs = 6;
+    const lh = WALL_H / logs;
+    for (let i = 0; i < logs; i++) {
+      g.add(box(CELL, lh - 0.04, 0.22 + (i % 2) * 0.04, i % 2 ? m2 : m1, 0, lh * i + lh / 2, 0, shadows));
+    }
   } else {
     const side = (CELL / 2 - DOOR_HALF);
     g.add(box(side, WALL_H, 0.22, m2, -(DOOR_HALF + side / 2), WALL_H / 2, 0, shadows));
