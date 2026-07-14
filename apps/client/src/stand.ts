@@ -2,7 +2,7 @@
 // ?stand=1&only=id1,id2 — подмножество. window.__standReady когда всё загружено.
 import * as THREE from 'three';
 import { makeVoxMesh } from './scene/voxmesh.js';
-import { makeHeroRig, makeWolfRig, tickRig } from './scene/voxrigs.js';
+import { makeHeroRig, makeWolfRig, makeAnimalRig, animalPose, tickRig, type AnimalRig, type WolfRig } from './scene/voxrigs.js';
 import { makeHeldTool } from './scene/players.js';
 
 export function runStand(): void {
@@ -25,7 +25,7 @@ export function runStand(): void {
   const q = new URLSearchParams(location.search);
   const spin = q.get('spin') !== '0';
 
-  interface Entry { obj: THREE.Object3D; rig?: ReturnType<typeof makeHeroRig> | ReturnType<typeof makeWolfRig> }
+  interface Entry { obj: THREE.Object3D; rig?: ReturnType<typeof makeHeroRig> | AnimalRig | WolfRig }
   const entries: Entry[] = [];
   const label = (text: string, x: number, z: number) => {
     const cv = document.createElement('canvas');
@@ -47,6 +47,10 @@ export function runStand(): void {
     { name: 'hero-run', make: () => { const r = makeHeroRig(); r.testMode = 'run'; r.heldSlot.add(makeHeldTool('s')); return { obj: r.group, rig: r }; } },
     { name: 'hero-swing', make: () => { const r = makeHeroRig(); r.testMode = 'swing'; r.heldSlot.add(makeHeldTool('a')); return { obj: r.group, rig: r }; } },
     { name: 'wolf', make: () => { const r = makeWolfRig(); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'bear', make: () => { const r = makeAnimalRig('bear'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'deer', make: () => { const r = makeAnimalRig('deer'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'boar', make: () => { const r = makeAnimalRig('boar'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'fox', make: () => { const r = makeAnimalRig('fox'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
     { name: 'axe', make: () => ({ obj: makeVoxMesh('tool-axe', 0.05) }) },
     { name: 'spear', make: () => ({ obj: makeVoxMesh('tool-spear', 0.045) }) },
     { name: 'bow', make: () => ({ obj: makeVoxMesh('tool-bow', 0.05) }) },
@@ -82,7 +86,8 @@ export function runStand(): void {
     t += dt;
     for (const e of entries) {
       if (spin && !e.rig) e.obj.rotation.y = t * 0.7;
-      if (e.rig) tickRig(e.rig, dt, t);
+      if (e.rig && (e.rig.kind === 'hero' || e.rig.kind === 'wolf')) tickRig(e.rig as never, dt, t);
+      else if (e.rig) { e.rig.phase += dt * 11; animalPose(e.rig, Math.sin(e.rig.phase), true); }
     }
     renderer.render(scene, cam);
     const w = window as unknown as { __standReady?: boolean; __standInfo?: string };

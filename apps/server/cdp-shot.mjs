@@ -25,4 +25,5 @@ console.log('ready:', ready?.result?.value); const info = await call('Runtime.ev
 const shot = await call('Page.captureScreenshot', { format: 'png' });
 writeFileSync(out, Buffer.from(shot.data, 'base64'));
 console.log('saved', out);
+try { await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`); } catch {}
 process.exit(0);
