@@ -61,3 +61,45 @@ export function applyHotbarIcons(): void {
     });
   }
 }
+
+// ── иконки предметов инвентаря/крафта ──
+const ITEM_VOX: Record<string, string> = {
+  spear: 'tool-spear', bow: 'tool-bow', arrow: 'tool-arrow',
+  revolver: 'gun-revolver', sniper: 'gun-sniper', rifle: 'gun-rifle',
+  bomb: 'gun-bomb', grenade: 'gun-grenade', sword: 'tool-sword',
+};
+
+/** dataURL иконки предмета из кэша (или null — вызывающий падает на эмодзи). */
+export function itemIconURL(id: string): string | null {
+  const vox = ITEM_VOX[id];
+  if (!vox) return null;
+  const hit = cache.get(vox);
+  if (hit) return hit;
+  voxIcon(vox, () => {}); // прогрев — появится к следующему открытию панели
+  return null;
+}
+
+/** Прогрев всех предметных иконок (вызывать на старте). */
+export function prewarmItemIcons(): void {
+  for (const vox of Object.values(ITEM_VOX)) voxIcon(vox, () => {});
+}
+
+/** Подмена эмодзи в кнопках крафта на 3D-иконки (сохраняя спаны). */
+export function applyCraftIcons(): void {
+  document.querySelectorAll('#craft-panel .craft-item').forEach((el) => {
+    const recipe = (el as HTMLElement).dataset.recipe ?? '';
+    const item = recipe === 'arrow' ? 'arrow' : recipe; // out-предмет = имя рецепта в наших кейсах
+    const vox = ITEM_VOX[item];
+    if (!vox) return;
+    voxIcon(vox, (url) => {
+      const textNode = Array.from(el.childNodes).find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim());
+      if (!textNode) return;
+      textNode.textContent = ` ${textNode.textContent!.replace(/^[^\wА-Яа-я]+\s*/u, '')}`;
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = '';
+      img.style.cssText = 'width:20px;height:20px;vertical-align:-4px;image-rendering:pixelated;';
+      el.insertBefore(img, textNode);
+    });
+  });
+}

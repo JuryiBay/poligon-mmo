@@ -7,7 +7,7 @@ export const VOX_ROOT = process.env.VOX_ROOT
 export const ASSETS = [
   // ── герой (человек, мужской) ──
   { id: 'hero-head', vox: 'figure/head/human/male.vox', off: [-7.0, -0.5, -2.0] },
-  { id: 'hero-eyes', vox: 'figure/eyes/general/male_default-0.vox', off: [-4.0, 6.5, 0.0] }, // head off + (3,9,2)
+  { id: 'hero-eyes', vox: 'figure/eyes/general/male_default-0.vox', off: [-4.0, 8.0, 0.0] }, // head off + (3,9,2)
   { id: 'hero-chest', vox: 'armor/boreal/chest.vox', off: [-7.0, -3.5, 2.0] },
   { id: 'hero-belt', vox: 'armor/boreal/belt.vox', off: [-4.0, -3.5, 2.0] },
   { id: 'hero-pants', vox: 'armor/boreal/pants.vox', off: [-5.0, -3.5, 0.0] },
@@ -72,4 +72,19 @@ export const ASSETS = [
   { id: 'fox-tail', vox: 'npc/fox/male/tail.vox', off: [-1.5, -11.0, -6.0] },
   { id: 'fox-foot-f', vox: 'npc/fox/male/foot_fr.vox', off: [-1.0, -2.0, -2.5] },
   { id: 'fox-foot-b', vox: 'npc/fox/male/foot_br.vox', off: [-1.0, -2.0, -5.0] },
+  // ── одежда-gear и новый контент ──
+  { id: 'hero-sandal', vox: 'armor/misc/foot/cloth_sandal.vox', off: [-2.5, -3.5, -2.0] },
+  { id: 'tool-sword', vox: 'weapon/sword/starter_1h.vox', off: [-1.5, -2.0, -11.0] },
+  // кролик (small)
+  { id: 'rabbit-head', vox: 'npc/rabbit/male/head.vox', off: [-3.5, 0.0, -3.0] },
+  { id: 'rabbit-chest', vox: 'npc/rabbit/male/chest.vox', off: [-2.5, -5.5, -3.0] },
+  { id: 'rabbit-tail', vox: 'npc/rabbit/male/tail.vox', off: [-1.5, -2.0, -1.0] },
+  { id: 'rabbit-foot-f', vox: 'npc/rabbit/male/foot_fr.vox', off: [-1.5, 0.0, -2.0] },
+  { id: 'rabbit-foot-b', vox: 'npc/rabbit/male/foot_br.vox', off: [-1.5, -3.0, -4.0] },
+  // енот (small)
+  { id: 'raccoon-head', vox: 'npc/raccoon/male/head.vox', off: [-5.0, 0.0, -4.0] },
+  { id: 'raccoon-chest', vox: 'npc/raccoon/male/chest.vox', off: [-4.0, -6.0, -3.5] },
+  { id: 'raccoon-tail', vox: 'npc/raccoon/male/tail.vox', off: [-2.0, -11.0, -2.5] },
+  { id: 'raccoon-foot-f', vox: 'npc/raccoon/male/foot_fr.vox', off: [-1.5, -2.0, -5.5] },
+  { id: 'raccoon-foot-b', vox: 'npc/raccoon/male/foot_br.vox', off: [-2.0, -2.5, -6.0] },
 ];

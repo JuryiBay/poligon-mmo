@@ -10,10 +10,10 @@ preloadVox([
   'wolf-head', 'wolf-neck', 'wolf-jaw', 'wolf-torso-front', 'wolf-torso-back',
   'wolf-ears', 'wolf-tail', 'wolf-leg-f', 'wolf-leg-b', 'wolf-foot-f', 'wolf-foot-b',
   'bear-head', 'bear-torso-front', 'deer-head', 'deer-torso-front',
-  'boar-chest', 'fox-chest',
+  'boar-chest', 'fox-chest', 'rabbit-chest', 'raccoon-chest',
 ]);
 
-const KINDS = new Set(['deer', 'wolf', 'bear', 'boar', 'fox']);
+const KINDS = new Set(['deer', 'wolf', 'bear', 'boar', 'fox', 'rabbit', 'raccoon']);
 
 interface AnimalView {
   group: THREE.Group;
@@ -45,7 +45,7 @@ export class Animals {
         let rig: AnimalRig | WolfRig | undefined;
         let group: THREE.Group;
         if (KINDS.has(a.kind)) {
-          rig = makeAnimalRig(a.kind as 'deer' | 'wolf' | 'bear' | 'boar' | 'fox');
+          rig = makeAnimalRig(a.kind as 'deer' | 'wolf' | 'bear' | 'boar' | 'fox' | 'rabbit' | 'raccoon');
           group = rig.group;
         } else {
           group = boxFallback(a.kind);

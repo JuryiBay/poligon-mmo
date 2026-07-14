@@ -10,7 +10,7 @@ export const BUILD_COOLDOWN_MS = 300;
 export const MAX_SLOPE = 1.6;          // максимальный перепад под фундаментом, м
 export const DOOR_HALF = 0.5;          // полширины проёма, м
 
-export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench' | 'sleepbag' | 'chest' | 'ramp';
+export type StructKind = 'foundation' | 'wall' | 'doorway' | 'ceiling' | 'campfire' | 'door' | 'cupboard' | 'workbench' | 'sleepbag' | 'chest' | 'ramp' | 'window' | 'fence';
 export type EdgeType = 'h' | 'v';
 
 export const BUILD_COST: Record<StructKind, Cost> = {
@@ -25,6 +25,8 @@ export const BUILD_COST: Record<StructKind, Cost> = {
   sleepbag: { wood: 40, hide: 2 },
   chest: { wood: 100 },
   ramp: { wood: 60 },
+  window: { wood: 60 },
+  fence: { wood: 25 },
 };
 
 /** Прочность построек (рейды: бей — сломается). */
@@ -32,6 +34,8 @@ export function structMaxHp(kind: StructKind): number {
   switch (kind) {
     case 'foundation': return 500;
     case 'wall': case 'doorway': case 'ceiling': return 250;
+    case 'window': return 220;
+    case 'fence': return 120;
     case 'door': return 200;
     case 'cupboard': return 300;
     case 'workbench': return 250;
@@ -101,7 +105,7 @@ export function foundationSurvey(gx: number, gz: number): { top: number; slope: 
 
 /** Мировая позиция центра детали (для дальности и призрака). */
 export function structureCenter(kind: StructKind, gx: number, gz: number, et: EdgeType | null): { x: number; z: number } {
-  if (kind === 'wall' || kind === 'doorway' || kind === 'door' || kind === 'ramp') {
+  if (kind === 'wall' || kind === 'doorway' || kind === 'door' || kind === 'ramp' || kind === 'window' || kind === 'fence') {
     return et === 'h'
       ? { x: gx * CELL, z: gz * CELL - 1 }
       : { x: gx * CELL - 1, z: gz * CELL };
@@ -198,9 +202,13 @@ export class BuildState {
       if (!nb && slope > MAX_SLOPE) return 'слишком крутой склон';
       return 'здесь нельзя строить';
     }
-    if (kind === 'wall' || kind === 'doorway') {
+    if (kind === 'wall' || kind === 'doorway' || kind === 'window') {
       if (et && this.wallAt(et, gx, gz)) return 'ребро занято';
       return 'нужен фундамент — целься в его край';
+    }
+    if (kind === 'fence') {
+      if (et && this.wallAt(et, gx, gz)) return 'ребро занято';
+      return 'забор — на край фундамента или на ровную землю';
     }
     if (kind === 'ramp') {
       return 'рампа — на КРАЙ фундамента, где с другой стороны земля';
@@ -336,10 +344,24 @@ export class BuildState {
       return top;
     }
 
-    if (kind === 'wall' || kind === 'doorway') {
+    if (kind === 'wall' || kind === 'doorway' || kind === 'window') {
       if (et !== 'h' && et !== 'v') return null;
       if (this.wallAt(et, gx, gz)) return null;
       return this.wallBase(et, gx, gz);
+    }
+
+    if (kind === 'fence') {
+      if (et !== 'h' && et !== 'v') return null;
+      if (this.wallAt(et, gx, gz)) return null;
+      const onFound = this.wallBase(et, gx, gz);
+      if (onFound !== null) return onFound;
+      // на земле: обе клетки у ребра — суша, перепад мал
+      const c = structureCenter('fence', gx, gz, et);
+      const h1 = ground(c.x - (et === 'v' ? 0.6 : 0), c.z - (et === 'h' ? 0.6 : 0));
+      const h2 = ground(c.x + (et === 'v' ? 0.6 : 0), c.z + (et === 'h' ? 0.6 : 0));
+      if (Math.min(h1, h2) < WATER_LEVEL - 0.1) return null;
+      if (Math.abs(h1 - h2) > MAX_SLOPE) return null;
+      return Math.max(h1, h2) + 0.05;
     }
 
     if (kind === 'ramp') {
@@ -464,7 +486,7 @@ export class BuildState {
     for (const w of this.walls.values()) {
       const cx = w.et === 'h' ? w.gx * CELL : w.gx * CELL - 1;
       const cz = w.et === 'h' ? w.gz * CELL - 1 : w.gz * CELL;
-      if (w.kind === 'wall') {
+      if (w.kind === 'wall' || w.kind === 'window' || w.kind === 'fence') {
         aabbs.push(w.et === 'h'
           ? { minX: cx - 1, maxX: cx + 1, minZ: cz - T, maxZ: cz + T }
           : { minX: cx - T, maxX: cx + T, minZ: cz - 1, maxZ: cz + 1 });

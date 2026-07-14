@@ -124,4 +124,19 @@ function emit(id, grid, off) {
   g.box(1, 1, 3, 2, 2, 3, P.olive);            // полоса
   emit('gun-smoke', g, [-2, -2, -4.5]);
 }
+// ── УШАНКА: меховой купол + отвороты + уши-клапаны ──
+{
+  const g = new Grid(12, 12, 8);
+  const fur = P.canvas, dark = P.woodDark;
+  // купол
+  g.box(2, 2, 3, 9, 9, 5, fur);
+  g.box(3, 3, 6, 8, 8, 6, fur);
+  g.box(4, 4, 7, 7, 7, 7, fur);
+  // отворот по кругу
+  g.box(1, 1, 2, 10, 10, 3, dark);
+  // уши-клапаны по бокам
+  g.box(0, 4, 0, 1, 7, 3, dark);
+  g.box(10, 4, 0, 11, 7, 3, dark);
+  emit('gear-hat', g, [-5.5, -5.5, -1.5]);
+}
 console.log('готово');

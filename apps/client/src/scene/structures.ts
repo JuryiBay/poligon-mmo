@@ -204,7 +204,31 @@ export function buildStructureMesh(
     return g;
   }
   // стена или проём: строим вдоль X, затем поворачиваем для 'v'
-  if (kind === 'wall') {
+  if (kind === 'window') {
+    // сруб с оконным проёмом по центру (0.9×0.9 на высоте 1.1)
+    const logs = 6;
+    const lh = WALL_H / logs;
+    for (let i = 0; i < logs; i++) {
+      const yC = lh * i + lh / 2;
+      const winLo = 1.1, winHi = 2.0;
+      const mat = i % 2 ? m2 : m1;
+      if (yC + lh / 2 <= winLo || yC - lh / 2 >= winHi) {
+        g.add(box(CELL, lh - 0.04, 0.22 + (i % 2) * 0.04, mat, 0, yC, 0, shadows));
+      } else {
+        const side = CELL / 2 - 0.45;
+        g.add(box(side, lh - 0.04, 0.22, mat, -(0.45 + side / 2), yC, 0, shadows));
+        g.add(box(side, lh - 0.04, 0.22, mat, 0.45 + side / 2, yC, 0, shadows));
+      }
+    }
+    g.add(box(1.0, 0.08, 0.26, m2, 0, 1.08, 0, shadows)); // подоконник
+  } else if (kind === 'fence') {
+    // частокол: колья + две перекладины, высота 1.2
+    for (let i = 0; i < 5; i++) {
+      g.add(box(0.14, 1.2 + (i % 2) * 0.12, 0.14, i % 2 ? m2 : m1, -CELL / 2 + 0.2 + i * (CELL - 0.4) / 4, 0.66, 0, shadows));
+    }
+    g.add(box(CELL, 0.1, 0.1, m2, 0, 0.5, 0, shadows));
+    g.add(box(CELL, 0.1, 0.1, m2, 0, 1.0, 0, shadows));
+  } else if (kind === 'wall') {
     // сруб: горизонтальные брусья с чередованием тона и лёгким рельефом
     const logs = 6;
     const lh = WALL_H / logs;

@@ -13,8 +13,8 @@ import {
 } from '@p7/shared';
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers, makeHeldTool } from './scene/players.js';
-import { makeHeroRig, heroPose } from './scene/voxrigs.js';
-import { applyHotbarIcons } from './scene/icons.js';
+import { makeHeroRig, heroPose, setHeroGear } from './scene/voxrigs.js';
+import { applyHotbarIcons, applyCraftIcons, prewarmItemIcons, itemIconURL } from './scene/icons.js';
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Animals } from './scene/animals.js';
 import { SmokeField } from './scene/smoke.js';
@@ -85,7 +85,7 @@ selfRig.group.visible = false;
 world.scene.add(selfRig.group);
 let selfPhase = 0;
 let thirdPerson = localStorage.getItem('pmmo.view3') === '1';
-const TOOL2CHAR: Record<string, string> = { axe: 'a', spear: 's', bow: 'w', revolver: 'r', sniper: 'n', rifle: 'k' };
+const TOOL2CHAR: Record<string, string> = { axe: 'a', spear: 's', bow: 'w', revolver: 'r', sniper: 'n', rifle: 'k', sword: 'd' };
 const _tpDir = new THREE.Vector3();
 const animalsView = new Animals(world.scene);
 const smokeField = new SmokeField(world.scene);
@@ -1029,6 +1029,7 @@ const net = new Net({
   },
   onGear(items) {
     gear = items;
+    setHeroGear(selfRig, items.map((i) => i[0]).join(''));
     refreshInvPanel();
     floatText(items.length ? '🧥 надето: ' + items.length : 'снято');
   },
@@ -1134,6 +1135,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyO') setThirdPerson(!thirdPerson);
 });
 applyHotbarIcons();
+applyCraftIcons();
+prewarmItemIcons();
 {
   const viewBtn = document.createElement('button');
   viewBtn.id = 'btn-view';
@@ -1202,7 +1205,7 @@ window.addEventListener('keydown', (e) => {
   if (buildMode) {
     const map: Record<string, StructKind> = {
       Digit1: 'foundation', Digit2: 'wall', Digit3: 'doorway', Digit4: 'ceiling', Digit5: 'campfire',
-      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench', Digit9: 'sleepbag', Digit0: 'chest', Minus: 'ramp',
+      Digit6: 'door', Digit7: 'cupboard', Digit8: 'workbench', Digit9: 'sleepbag', Digit0: 'chest', Minus: 'ramp', Equal: 'window',
     };
     if (map[e.code]) selectPiece(map[e.code]);
   } else if (joined) {
@@ -1224,7 +1227,9 @@ function renderChestPanel(): void {
     const cell = document.createElement('div');
     if (!id) { cell.className = 'islot empty'; return cell; }
     cell.className = 'islot';
-    cell.textContent = ICONS[id] ?? '❔';
+    const curl = itemIconURL(id);
+    if (curl) cell.innerHTML = `<img src="${curl}" alt="" style="width:26px;height:26px;image-rendering:pixelated;">`;
+    else cell.textContent = ICONS[id] ?? '❔';
     cell.dataset.tip = ITEM_NAMES[id] ?? id;
     const cnt = document.createElement('span');
     cnt.className = 'cnt';
@@ -1660,7 +1665,7 @@ function orderedEntries(): Array<[string, number]> {
 
 const FOOD_ITEMS = new Set(['cookedmeat', 'berries', 'meat']);
 const CLOTHES = new Set(['hat', 'jacket', 'pants', 'boots']);
-const TOOL_ITEMS = new Set(['spear', 'bow', 'revolver']);
+const TOOL_ITEMS = new Set(['spear', 'bow', 'revolver', 'sniper', 'rifle', 'sword']);
 
 function refreshInvPanel(): void {
   const grid = document.getElementById('inv-grid') as HTMLElement;
@@ -1695,7 +1700,9 @@ function refreshInvPanel(): void {
         localStorage.setItem('p7.invorder', JSON.stringify(invOrder));
         refreshInvPanel();
       });
-      cell.textContent = ICONS[id] ?? '❔';
+      const iurl = itemIconURL(id);
+      if (iurl) cell.innerHTML = `<img src="${iurl}" alt="" style="width:26px;height:26px;image-rendering:pixelated;">`;
+      else cell.textContent = ICONS[id] ?? '❔';
       const cnt = document.createElement('span');
       cnt.className = 'cnt';
       cnt.textContent = `×${n}`;

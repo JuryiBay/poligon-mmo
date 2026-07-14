@@ -38,6 +38,9 @@ export interface HeroRig {
   heldSlot: THREE.Group;
   hat: THREE.Group;
   back: THREE.Group;
+  slots: { chest: THREE.Group; pants: THREE.Group; footL: THREE.Group; footR: THREE.Group };
+  worn: { chest?: THREE.Group; pants?: THREE.Group; footL?: THREE.Group; footR?: THREE.Group; hat?: THREE.Group };
+  gearStr: string;
   phase: number;
   swingT: number;
   aimT: number;
@@ -52,14 +55,12 @@ export function makeHeroRig(): HeroRig {
   // скелет Human Male из anim: chest на высоте 8 вокс от базы
   const chest = pivot(0, 0, 8.0, s);
   group.add(chest);
-  chest.add(part('hero-chest', s));
 
   const belt = pivot(0, 0, -2.0, s);
   belt.add(part('hero-belt', s));
   chest.add(belt);
 
   const pants = pivot(0, 0, -5.0, s);
-  pants.add(part('hero-pants', s));
   chest.add(pants);
 
   const back = pivot(0, -3.1, 7.25, s);
@@ -83,16 +84,39 @@ export function makeHeroRig(): HeroRig {
   chest.add(handR);
 
   const footL = pivot(-3.4, 0.5, 2.0, s);
-  footL.add(part('hero-foot', s));
   group.add(footL);
   const footR = pivot(3.4, 0.5, 2.0, s);
-  footR.add(part('hero-foot', s));
   group.add(footR);
 
-  return {
+  const rig: HeroRig = {
     kind: 'hero', group, chest, head, handL, handR, footL, footR, heldSlot,
-    hat, back, phase: Math.random() * 6, swingT: 0, aimT: 0,
+    hat, back, slots: { chest, pants, footL, footR }, worn: {},
+    gearStr: '\u0000', phase: Math.random() * 6, swingT: 0, aimT: 0,
   };
+  setHeroGear(rig, ''); // база: рвань + сандалии
+  return rig;
+}
+
+/** Одежда по gear-буквам: h ушанка, j ватник, p штаны, b сапоги. Свап части = замена холдера. */
+export function setHeroGear(rig: HeroRig, g: string): void {
+  if (g === rig.gearStr) return;
+  rig.gearStr = g;
+  const s = HERO_S;
+  const put = (slot: keyof HeroRig['slots'] | 'hat', target: THREE.Group, id: string | null): void => {
+    const old = rig.worn[slot];
+    if (old) { target.remove(old); }
+    rig.worn[slot] = undefined;
+    if (id) {
+      const holder = part(id, s);
+      target.add(holder);
+      rig.worn[slot] = holder;
+    }
+  };
+  put('chest', rig.slots.chest, g.includes('j') ? 'hero-chest' : 'hero-chest-rugged');
+  put('pants', rig.slots.pants, g.includes('p') ? 'hero-pants' : 'hero-pants-rugged');
+  put('footL', rig.slots.footL, g.includes('b') ? 'hero-foot' : 'hero-sandal');
+  put('footR', rig.slots.footR, g.includes('b') ? 'hero-foot' : 'hero-sandal');
+  put('hat', rig.hat, g.includes('h') ? 'gear-hat' : null);
 }
 
 export interface WolfRig {
@@ -289,7 +313,7 @@ export function makeSmallRig(prefix: string, a: SmallAttrs, s: number): AnimalRi
 }
 
 /** Риг зверя по игровому виду. Масштабы подогнаны под игровые размеры полигона. */
-export function makeAnimalRig(kind: 'deer' | 'wolf' | 'bear' | 'boar' | 'fox'): AnimalRig | WolfRig {
+export function makeAnimalRig(kind: 'deer' | 'wolf' | 'bear' | 'boar' | 'fox' | 'rabbit' | 'raccoon'): AnimalRig | WolfRig {
   switch (kind) {
     case 'wolf': return makeWolfRig();
     case 'bear': return makeQuadRig('bear', {
@@ -307,6 +331,12 @@ export function makeAnimalRig(kind: 'deer' | 'wolf' | 'bear' | 'boar' | 'fox'): 
     }, 0.05);
     case 'fox': return makeSmallRig('fox', {
       chest: [0, 8], head: [4, 3], tail: [-4.5, 2], feetF: [3, 5, -5.5], feetB: [3, -3, -3],
+    }, 0.035);
+    case 'rabbit': return makeSmallRig('rabbit', {
+      chest: [-2, 6], head: [4, 3], tail: [-4, 0], feetF: [3, 3, -3], feetB: [3.5, -2, -1],
+    }, 0.03);
+    case 'raccoon': return makeSmallRig('raccoon', {
+      chest: [0, 5.5], head: [5, 2], tail: [-4, 1], feetF: [4, 4, 0], feetB: [4.5, -3, 0.5],
     }, 0.035);
   }
 }

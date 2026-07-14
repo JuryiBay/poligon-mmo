@@ -4,7 +4,7 @@ export type ItemId =
   | 'scrap' | 'gears' | 'spring' | 'wire' | 'electronics' | 'cloth'   // скрап старого мира
   | 'spear' | 'bow' | 'arrow' | 'bomb' | 'revolver' | 'bullet'
   | 'sniper' | 'sniperammo' | 'grenade' | 'rifle'
-  | 'hat' | 'jacket' | 'pants' | 'boots';
+  | 'hat' | 'jacket' | 'pants' | 'boots' | 'sword';
 
 /** Инвентарь: количество по предметам. Отсутствие ключа = 0. */
 export type Inventory = Partial<Record<ItemId, number>>;
@@ -72,7 +72,7 @@ export const GEAR_WARMTH = 0.22;      // каждый предмет −22% ро
 export const GEAR_PROTECTION = 0.08;  // каждый предмет −8% входящего урона
 
 // ── оружие ───────────────────────────────────────
-export type ToolId = 'axe' | 'spear' | 'bow' | 'revolver' | 'sniper' | 'rifle';
+export type ToolId = 'axe' | 'spear' | 'bow' | 'revolver' | 'sniper' | 'rifle' | 'sword';
 
 export interface ToolStats {
   damage: number;
@@ -87,6 +87,7 @@ export const TOOLS: Record<ToolId, ToolStats> = {
   revolver: { damage: 8, range: 1.8 }, // рукоятью
   sniper: { damage: 10, range: 1.9 },  // прикладом
   rifle: { damage: 12, range: 1.9 },   // прикладом
+  sword: { damage: 45, range: 2.6 },   // офицерская шашка — редкий лут монументов
 };
 
 export const isToolId = (v: unknown): v is ToolId =>
@@ -149,13 +150,19 @@ export const EAT_COOKED_GAIN = 50;    // жареное у костра — гл
 export const COOK_COOLDOWN_MS = 1500;
 
 // ── животные ─────────────────────────────────────
-export type AnimalKind = 'deer' | 'wolf' | 'bear' | 'boar' | 'fox';
+export type AnimalKind = 'deer' | 'wolf' | 'bear' | 'boar' | 'fox' | 'rabbit' | 'raccoon';
 export const DEER_HP = 40;
 export const WOLF_HP = 60;
 export const DEER_MEAT = 5;
 export const WOLF_MEAT = 3;
 export const DEER_HIDE = 2;
 export const WOLF_HIDE = 3;
+export const RABBIT_HP = 15;
+export const RABBIT_MEAT = 1;
+export const RABBIT_HIDE = 1;
+export const RACCOON_HP = 30;
+export const RACCOON_MEAT = 2;
+export const RACCOON_HIDE = 2;
 export const BEAR_HP = 220;
 export const BEAR_DMG = 25;
 export const BEAR_AGGRO = 20;

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { NetPlayer } from '@p7/shared';
 import { disposeObject } from './dispose.js';
-import { makeHeroRig, heroPose, type HeroRig } from './voxrigs.js';
+import { makeHeroRig, heroPose, setHeroGear, type HeroRig } from './voxrigs.js';
 import { makeVoxMesh, preloadVox } from './voxmesh.js';
 
 interface SnapPoint {
@@ -44,6 +44,7 @@ const HELD_VOX: Record<string, { id: string; s: number; rot: [number, number, nu
   w: { id: 'tool-bow', s: 0.05, rot: [-Math.PI / 2, 0, Math.PI / 2], pos: [0, 0, -0.05] },
   r: { id: 'gun-revolver', s: 0.05, rot: [-Math.PI / 2, 0, 0], pos: [0, -0.02, -0.12] },
   n: { id: 'gun-sniper', s: 0.05, rot: [-Math.PI / 2, 0, 0], pos: [0, 0, -0.2] },
+  d: { id: 'tool-sword', s: 0.05, rot: [-Math.PI / 2, 0, 0], pos: [0, 0.06, -0.1] },
   k: { id: 'gun-rifle', s: 0.05, rot: [-Math.PI / 2, 0, 0], pos: [0, 0, -0.16] },
 };
 
@@ -102,10 +103,23 @@ function makeAvatar(p: NetPlayer, shadows: boolean): Avatar {
   };
 }
 
+interface FallGhost { group: THREE.Group; t: number; }
+
 export class RemotePlayers {
   private avatars = new Map<string, Avatar>();
+  private ghosts: FallGhost[] = [];
 
   constructor(private scene: THREE.Scene, private shadows: boolean) {}
+
+  /** Упавший «призрак» на месте смерти: копия героя в позе лёжа, тает 1.4 c. */
+  private spawnFallGhost(x: number, y: number, z: number, yaw: number, gear: string): void {
+    const rig = makeHeroRig();
+    setHeroGear(rig, gear);
+    rig.group.position.set(x, y + 0.25, z);
+    rig.group.rotation.set(-Math.PI / 2, yaw, 0);
+    this.scene.add(rig.group);
+    this.ghosts.push({ group: rig.group, t: 1.4 });
+  }
 
   get count(): number { return this.avatars.size; }
 
@@ -160,7 +174,8 @@ export class RemotePlayers {
         av.actT = av.actDur;
       }
       av.wasAct = !!p.act;
-      av.gearStr = p.g ?? '';
+      const g = p.g ?? '';
+      if (g !== av.gearStr) { av.gearStr = g; setHeroGear(av.rig, g); }
       if (av.buffer.length > 40) av.buffer.splice(0, av.buffer.length - 40);
     }
   }
@@ -184,6 +199,8 @@ export class RemotePlayers {
         const span = b.t - a.t;
         const k = span > 0 ? Math.min(1, Math.max(0, (renderTime - a.t) / span)) : 1;
         if (Math.hypot(b.x - a.x, b.z - a.z) > 8) {
+          // смерть/телепорт: падение на старом месте
+          this.spawnFallGhost(av.group.position.x, av.group.position.y, av.group.position.z, av.group.rotation.y, av.gearStr);
           av.group.position.set(b.x, b.y, b.z); // респавн/телепорт — без скольжения
         } else {
           av.group.position.set(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
@@ -213,6 +230,15 @@ export class RemotePlayers {
         av.flashMat.opacity = 0;
       }
       if (av.shield.visible) av.shield.scale.setScalar(1 + Math.sin(renderTime * 0.004) * 0.05);
+    }
+    for (let i = this.ghosts.length - 1; i >= 0; i--) {
+      const gh = this.ghosts[i];
+      gh.t -= dt;
+      if (gh.t <= 0) {
+        this.scene.remove(gh.group);
+        disposeObject(gh.group);
+        this.ghosts.splice(i, 1);
+      }
     }
   }
 }

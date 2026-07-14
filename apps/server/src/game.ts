@@ -11,6 +11,7 @@ import {
   FIRE_WARM_RADIUS, COLD_DAMAGE_AT, STARVE_DPS, COLD_DPS,
   EAT_BERRIES_GAIN, EAT_MEAT_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH, groundAt,
   ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_HIDE, WOLF_HIDE,
+  RABBIT_HP, RABBIT_MEAT, RABBIT_HIDE, RACCOON_HP, RACCOON_MEAT, RACCOON_HIDE,
   BEAR_HP, BEAR_DMG, BEAR_AGGRO, BEAR_MEAT, BEAR_HIDE,
   BOAR_HP, BOAR_DMG, BOAR_AGGRO, BOAR_MEAT, BOAR_HIDE, BOAR_BITE_RANGE, BOAR_BITE_COOLDOWN_MS,
   FOX_HP, FOX_MEAT, FOX_HIDE, FOX_FLEE_DIST,
@@ -37,7 +38,7 @@ import {
 const QUEUE_CAP = 60;           // максимум невыполненных команд в очереди
 const DT_BUDGET_CAP = 0.5;      // сек — потолок «накопленного времени» игрока
 const PALETTE = [0xe0622d, 0x7fb4c9, 0xd8c93a, 0x8fbf6a, 0xc95f8e, 0x9a7ddb, 0x5fc9a7, 0xc9a15f];
-const TOOL_CHAR: Record<ToolId, string> = { axe: 'a', spear: 's', bow: 'w', revolver: 'r', sniper: 'n', rifle: 'k' };
+const TOOL_CHAR: Record<ToolId, string> = { axe: 'a', spear: 's', bow: 'w', revolver: 'r', sniper: 'n', rifle: 'k', sword: 'd' };
 
 /** Настройки сервера-комнаты: создатель выбирает при создании. */
 export interface GameConfig {
@@ -453,7 +454,8 @@ export class Game {
     if (!p) return null;
     if (kind !== 'foundation' && kind !== 'wall' && kind !== 'doorway' && kind !== 'ceiling'
       && kind !== 'campfire' && kind !== 'door' && kind !== 'cupboard' && kind !== 'workbench'
-      && kind !== 'sleepbag' && kind !== 'chest' && kind !== 'ramp') return null;
+      && kind !== 'sleepbag' && kind !== 'chest' && kind !== 'ramp'
+      && kind !== 'window' && kind !== 'fence') return null;
     if (typeof gx !== 'number' || typeof gz !== 'number') return null;
     const edge = et === 'h' || et === 'v' ? et : null;
     if ((kind === 'wall' || kind === 'doorway') && !edge) return null;
@@ -954,7 +956,7 @@ export class Game {
   private rollLoot(rich: boolean): Inventory {
     const table: Array<[Inventory, number]> = [
       [{ wood: 80 }, 18], [{ stone: 60 }, 18], [{ arrow: 5 }, 14], [{ bullet: 5 }, 12],
-      [{ cookedmeat: 3 }, 10], [{ hide: 3 }, 8], [{ berries: 10 }, 6],
+      [{ cookedmeat: 3 }, 10], [{ hide: 3 }, 8], [{ berries: 10 }, 6], [{ sword: 1 }, 2],
       [{ bomb: 1 }, 5], [{ jacket: 1 }, 4], [{ revolver: 1 }, 3], [{ bow: 1 }, 2],
     ];
     const roll = (): Inventory => {
@@ -1108,7 +1110,8 @@ export class Game {
       this.animals.set(++this.animalSeq, {
         id: this.animalSeq, kind, x, y, z, yaw: a,
         hp: kind === 'deer' ? DEER_HP : kind === 'bear' ? BEAR_HP
-          : kind === 'boar' ? BOAR_HP : kind === 'fox' ? FOX_HP : WOLF_HP,
+          : kind === 'boar' ? BOAR_HP : kind === 'fox' ? FOX_HP
+          : kind === 'rabbit' ? RABBIT_HP : kind === 'raccoon' ? RACCOON_HP : WOLF_HP,
         dirX: 0, dirZ: 0, wanderT: 0, lastBiteAt: 0,
       });
       return;
@@ -1125,6 +1128,8 @@ export class Game {
       for (let i = 0; i < Math.round(5 * m); i++) this.spawnAnimal('bear');
       for (let i = 0; i < Math.round(10 * m); i++) this.spawnAnimal('boar');
       for (let i = 0; i < Math.round(12 * m); i++) this.spawnAnimal('fox');
+      for (let i = 0; i < Math.round(16 * m); i++) this.spawnAnimal('rabbit');
+      for (let i = 0; i < Math.round(8 * m); i++) this.spawnAnimal('raccoon');
     }
     const bites: Array<{ victimId: string; outcome: DamageOutcome }> = [];
     const colliders = this.build.colliders();
@@ -1143,7 +1148,7 @@ export class Game {
         a.dirX = (a.x - nearest.state.x) * inv;
         a.dirZ = (a.z - nearest.state.z) * inv;
         speed = 6.5;
-      } else if (a.kind === 'fox' && nearest && nd < FOX_FLEE_DIST) {
+      } else if ((a.kind === 'fox' || a.kind === 'rabbit' || a.kind === 'raccoon') && nearest && nd < FOX_FLEE_DIST) {
         const inv = 1 / Math.max(nd, 0.01);
         a.dirX = (a.x - nearest.state.x) * inv;
         a.dirZ = (a.z - nearest.state.z) * inv;
@@ -1222,12 +1227,15 @@ export class Game {
     if (!a) return null;
     a.hp -= dmg;
     const name = a.kind === 'deer' ? 'Олень' : a.kind === 'bear' ? 'МЕДВЕДЬ'
-      : a.kind === 'boar' ? 'Кабан' : a.kind === 'fox' ? 'Лиса' : 'Волк';
+      : a.kind === 'boar' ? 'Кабан' : a.kind === 'fox' ? 'Лиса'
+      : a.kind === 'rabbit' ? 'Кролик' : a.kind === 'raccoon' ? 'Енот' : 'Волк';
     if (a.hp > 0) return { name, kind: a.kind, died: false, bag: null };
     const meat = a.kind === 'deer' ? DEER_MEAT : a.kind === 'bear' ? BEAR_MEAT
-      : a.kind === 'boar' ? BOAR_MEAT : a.kind === 'fox' ? FOX_MEAT : WOLF_MEAT;
+      : a.kind === 'boar' ? BOAR_MEAT : a.kind === 'fox' ? FOX_MEAT
+      : a.kind === 'rabbit' ? RABBIT_MEAT : a.kind === 'raccoon' ? RACCOON_MEAT : WOLF_MEAT;
     const hideN = a.kind === 'deer' ? DEER_HIDE : a.kind === 'bear' ? BEAR_HIDE
-      : a.kind === 'boar' ? BOAR_HIDE : a.kind === 'fox' ? FOX_HIDE : WOLF_HIDE;
+      : a.kind === 'boar' ? BOAR_HIDE : a.kind === 'fox' ? FOX_HIDE
+      : a.kind === 'rabbit' ? RABBIT_HIDE : a.kind === 'raccoon' ? RACCOON_HIDE : WOLF_HIDE;
     const bag: LootBag = {
       id: ++this.bagSeq, x: a.x, y: a.y, z: a.z,
       inv: { meat, hide: hideN },

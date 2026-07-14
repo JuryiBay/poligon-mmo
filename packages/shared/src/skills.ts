@@ -83,4 +83,4 @@ export const XP_HARVEST = 1;
 export const XP_CRAFT = 6;
 export const XP_BUILD = 3;
 export const XP_KILL_PLAYER = 60;
-export const XP_ANIMAL: Record<string, number> = { deer: 12, wolf: 22, bear: 60, boar: 30, fox: 8 };
+export const XP_ANIMAL: Record<string, number> = { deer: 12, wolf: 22, bear: 60, boar: 30, fox: 8, rabbit: 5, raccoon: 8 };

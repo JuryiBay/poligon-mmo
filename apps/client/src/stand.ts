@@ -2,7 +2,7 @@
 // ?stand=1&only=id1,id2 — подмножество. window.__standReady когда всё загружено.
 import * as THREE from 'three';
 import { makeVoxMesh } from './scene/voxmesh.js';
-import { makeHeroRig, makeWolfRig, makeAnimalRig, animalPose, tickRig, type AnimalRig, type WolfRig } from './scene/voxrigs.js';
+import { makeHeroRig, makeWolfRig, makeAnimalRig, animalPose, setHeroGear, tickRig, type AnimalRig, type WolfRig } from './scene/voxrigs.js';
 import { makeHeldTool } from './scene/players.js';
 
 export function runStand(): void {
@@ -47,6 +47,10 @@ export function runStand(): void {
     { name: 'hero-run', make: () => { const r = makeHeroRig(); r.testMode = 'run'; r.heldSlot.add(makeHeldTool('s')); return { obj: r.group, rig: r }; } },
     { name: 'hero-swing', make: () => { const r = makeHeroRig(); r.testMode = 'swing'; r.heldSlot.add(makeHeldTool('a')); return { obj: r.group, rig: r }; } },
     { name: 'wolf', make: () => { const r = makeWolfRig(); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'hero-gear', make: () => { const r = makeHeroRig(); setHeroGear(r, 'hjpb'); r.heldSlot.add(makeHeldTool('d')); return { obj: r.group, rig: r }; } },
+    { name: 'rabbit', make: () => { const r = makeAnimalRig('rabbit'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'raccoon', make: () => { const r = makeAnimalRig('raccoon'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
+    { name: 'sword', make: () => ({ obj: makeVoxMesh('tool-sword', 0.05) }) },
     { name: 'bear', make: () => { const r = makeAnimalRig('bear'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
     { name: 'deer', make: () => { const r = makeAnimalRig('deer'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
     { name: 'boar', make: () => { const r = makeAnimalRig('boar'); r.testMode = 'run'; return { obj: r.group, rig: r }; } },

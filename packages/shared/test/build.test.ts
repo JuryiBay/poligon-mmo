@@ -104,3 +104,26 @@ describe('коллизии построек в симуляции', () => {
     expect(s.z).toBeLessThan(GZ * 2 - 1.5); // прошёл насквозь
   });
 });
+
+describe('окно и забор', () => {
+  test('окно ставится на край фундамента как стена', () => {
+    const b = new BuildState();
+    b.add({ id: 1, kind: 'foundation', gx: 0, gz: 0, et: null, y: 1, hp: 500, ownerTag: 't' });
+    expect(b.canPlace('window', 0, 0, 'h')).not.toBeNull();
+  });
+  test('окно без фундамента не ставится', () => {
+    const b = new BuildState();
+    expect(b.canPlace('window', 5, 5, 'h')).toBeNull();
+  });
+  test('забор ставится на ровную землю без фундамента', () => {
+    const b = new BuildState();
+    // берег в спавн-зоне достаточно ровный
+    const y = b.canPlace('fence', 3, 3, 'h');
+    expect(y).not.toBeNull();
+  });
+  test('забор блокирует проход (коллайдер как у стены)', () => {
+    const b = new BuildState();
+    b.add({ id: 2, kind: 'fence', gx: 3, gz: 3, et: 'h', y: 1, hp: 120, ownerTag: 't' });
+    expect(b.colliders().aabbs.length).toBeGreaterThan(0);
+  });
+});
