@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hero test</title>
+<body style="margin:0;background:#223">
+<script type="module">
+import * as THREE from 'three';
+import { RemotePlayers } from '/src/scene/players.ts';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(960, 600);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#2a3440');
+scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(3, 6, -4);
+scene.add(sun);
+scene.add(new THREE.GridHelper(10, 10, 0x557755, 0x334433));
+// камера ПЕРЕД героями (в игре yaw=0 — герой смотрит в -Z как солдат)
+const cam = new THREE.PerspectiveCamera(45, 960 / 600, 0.1, 100);
+if (new URLSearchParams(location.search).get('zoom')) {
+  cam.position.set(-0.5, 1.05, -2.1); cam.lookAt(-1.2, 0.8, 0);
+} else {
+  cam.position.set(0, 2.2, -7.5); cam.lookAt(0, 1.0, 0);
+}
+
+const rp = new RemotePlayers(scene, false);
+const base = { color: 0xcccccc, y: 0, z: 0, vy: 0, grounded: true };
+let t = 0;
+function tick() {
+  t += 16;
+  rp.onSnap(t, [
+    { ...base, id: 'p1', name: 'axe',   x: -3.0, yaw: 0, moving: false, t: 'a', act: (Math.floor(t / 500) % 3) === 0 },
+    { ...base, id: 'p2', name: 'spear', x: -1.0, yaw: 0, moving: true,  t: 's', act: false },
+    { ...base, id: 'p3', name: 'bow',   x: 1.0,  yaw: 0, moving: false, t: 'w', act: false },
+    { ...base, id: 'p4', name: 'rifle', x: 3.0,  yaw: 0, moving: false, t: 'k', act: (Math.floor(t / 400) % 3) === 0 },
+  ], 'self');
+  rp.update(t - 60, 0.016);
+  renderer.render(scene, cam);
+  window.__heroReady = rp.count === 4;
+  requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
