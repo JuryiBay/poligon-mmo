@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { makeVoxMesh } from './scene/voxmesh.js';
 import { makeHeroRig, makeWolfRig, tickRig } from './scene/voxrigs.js';
+import { makeHeldTool } from './scene/players.js';
 
 export function runStand(): void {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -42,14 +43,20 @@ export function runStand(): void {
   };
 
   const items: Array<{ name: string; make: () => Entry }> = [
-    { name: 'hero', make: () => { const r = makeHeroRig(); return { obj: r.group, rig: r }; } },
-    { name: 'hero-run', make: () => { const r = makeHeroRig(); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
-    { name: 'hero-swing', make: () => { const r = makeHeroRig(); r.testMode = 'swing'; return { obj: r.group, rig: r }; } },
+    { name: 'hero', make: () => { const r = makeHeroRig(); r.heldSlot.add(makeHeldTool('a')); return { obj: r.group, rig: r }; } },
+    { name: 'hero-run', make: () => { const r = makeHeroRig(); r.testMode = 'run'; r.heldSlot.add(makeHeldTool('s')); return { obj: r.group, rig: r }; } },
+    { name: 'hero-swing', make: () => { const r = makeHeroRig(); r.testMode = 'swing'; r.heldSlot.add(makeHeldTool('a')); return { obj: r.group, rig: r }; } },
     { name: 'wolf', make: () => { const r = makeWolfRig(); r.testMode = 'run'; return { obj: r.group, rig: r }; } },
     { name: 'axe', make: () => ({ obj: makeVoxMesh('tool-axe', 0.05) }) },
     { name: 'spear', make: () => ({ obj: makeVoxMesh('tool-spear', 0.045) }) },
     { name: 'bow', make: () => ({ obj: makeVoxMesh('tool-bow', 0.05) }) },
     { name: 'arrow', make: () => ({ obj: makeVoxMesh('tool-arrow', 0.05) }) },
+    { name: 'revolver', make: () => ({ obj: makeVoxMesh('gun-revolver', 0.05) }) },
+    { name: 'sniper', make: () => ({ obj: makeVoxMesh('gun-sniper', 0.05) }) },
+    { name: 'rifle', make: () => ({ obj: makeVoxMesh('gun-rifle', 0.05) }) },
+    { name: 'grenade', make: () => ({ obj: makeVoxMesh('gun-grenade', 0.06) }) },
+    { name: 'bomb', make: () => ({ obj: makeVoxMesh('gun-bomb', 0.06) }) },
+    { name: 'smoke', make: () => ({ obj: makeVoxMesh('gun-smoke', 0.06) }) },
   ];
   const only = q.get('only')?.split(',');
   const shown = only ? items.filter((it) => only.includes(it.name)) : items;

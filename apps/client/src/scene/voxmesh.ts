@@ -36,6 +36,7 @@ export function makeVoxMesh(id: string, scale: number): THREE.Group {
     const m = new THREE.Mesh(g, VOX_MAT);
     m.scale.setScalar(scale);
     m.castShadow = false;
+    m.userData.shared = true; // геометрия в кэше, материал общий — disposeObject их пропустит
     holder.add(m);
   });
   return holder;

@@ -13,6 +13,7 @@ function part(id: string, scale: number): THREE.Group {
   loadVoxGeo(id, (g) => {
     const m = new THREE.Mesh(g, VOX_MAT);
     m.scale.setScalar(scale);
+    m.userData.shared = true; // кэш-геометрия и общий материал — не dispose'ить
     holder.add(m);
   });
   return holder;
