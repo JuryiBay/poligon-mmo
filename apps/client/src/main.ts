@@ -2348,7 +2348,7 @@ function frame(): void {
       // онлайн/пинг обновляем, но подсказку стройки не перетираем
       const night2 = nightK(serverNow) > 0.5;
       infoEl.innerHTML =
-        `ПОЛИГОН‑7 · онлайн: ${remotes.count + 1}<br>` +
+        `ПОЛИГОН‑MMO · онлайн: ${remotes.count + 1}<br>` +
         `пинг ${net.ping} мс · ${night2 ? '☾ ночь' : '☀ день'}`;
       return;
     }
@@ -2373,7 +2373,7 @@ function frame(): void {
     }
     const night = nightK(serverNow) > 0.5;
     infoEl.innerHTML =
-      `ПОЛИГОН‑7 · онлайн: ${remotes.count + 1}<br>` +
+      `ПОЛИГОН‑MMO · онлайн: ${remotes.count + 1}<br>` +
       `пинг ${net.ping} мс · ${night ? '☾ ночь' : '☀ день'}`;
   }
 }
