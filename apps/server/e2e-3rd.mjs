@@ -11,7 +11,7 @@ await new Promise((r) => ws.on('open', r));
 await call('Page.enable');
 const evl = async (x) => (await call('Runtime.evaluate', { expression: x }))?.result?.value;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-await sleep(5000);
+await sleep(9000);
 await evl(`document.getElementById('lnd-play')?.click()`); await sleep(400);
 await evl(`document.getElementById('auth-guest')?.click()`); await sleep(1200);
 await evl(`__dbg.join('обзорщик')`); await sleep(3500);
