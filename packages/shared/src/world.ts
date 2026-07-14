@@ -1,4 +1,4 @@
-// Мир ПОЛИГОН-7: детерминированный рельеф и расстановка объектов.
+// Мир ПОЛИГОН-MMO: детерминированный рельеф и расстановка объектов.
 // Один и тот же код исполняется на сервере (коллизии, спавн) и клиенте (рендер).
 
 export const WORLD_RADIUS = 500;     // радиус игровой зоны, м (площадь ×11 от прежней)
@@ -28,7 +28,20 @@ function mountains(x: number, z: number): number {
   return m;
 }
 
-/** Рельеф огромного острова: нагорье, гряды холмов, долины, длинные пляжи + горы. */
+// ── река: извилистое русло с севера на юг западнее центра (вид Veloren + вода в глубине) ──
+export const RIVER = { x0: -90, amp: 60, freq: 0.004, halfW: 9, depth: 2.6 };
+/** Центр русла реки на данной широте. */
+export function riverCenterX(z: number): number {
+  return RIVER.x0 + Math.sin(z * RIVER.freq) * RIVER.amp;
+}
+function riverCut(x: number, z: number): number {
+  const d = Math.abs(x - riverCenterX(z));
+  if (d > RIVER.halfW * 3) return 0;
+  const t = d / RIVER.halfW;
+  return RIVER.depth * Math.exp(-t * t);
+}
+
+/** Рельеф огромного острова: нагорье, гряды холмов, долины, длинные пляжи + горы + река. */
 export function terrainH(x: number, z: number): number {
   const r = Math.sqrt(x * x + z * z);
   const base = Math.max(-0.45, 1 - r / ISLAND_RADIUS);
@@ -39,7 +52,9 @@ export function terrainH(x: number, z: number): number {
   const detail =
     Math.sin(x * 0.09 + z * 0.07) * 0.7 +
     Math.sin(x * 0.3) * Math.cos(z * 0.28) * 0.35;
-  return base * 13 + (hills + detail) * Math.max(0, base + 0.1) * 1.4 + mountains(x, z);
+  const land = base * 13 + (hills + detail) * Math.max(0, base + 0.1) * 1.4 + mountains(x, z);
+  // река прорезает сушу, но не океанское дно (глубже — без выреза)
+  return land > -0.2 ? land - riverCut(x, z) : land;
 }
 
 /** Детерминированный PRNG (mulberry32) — одинаковый мир у всех. */

@@ -1,4 +1,4 @@
-// ПОЛИГОН-7 — клиент: предсказание себя, интерполяция чужих, HUD.
+// ПОЛИГОН-MMO — клиент: предсказание себя, интерполяция чужих, HUD.
 import * as THREE from 'three';
 import {
   simStep, EYE_HEIGHT, INPUT_SEND_MS, INTERP_DELAY_MS, HARVEST_RANGE, HARVEST_COOLDOWN_MS,
@@ -12,7 +12,8 @@ import {
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type ToolId,
 } from '@p7/shared';
 import { World, nightK } from './scene/world.js';
-import { RemotePlayers } from './scene/players.js';
+import { RemotePlayers, makeHeldTool } from './scene/players.js';
+import { makeHeroRig, heroPose } from './scene/voxrigs.js';
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Animals } from './scene/animals.js';
 import { SmokeField } from './scene/smoke.js';
@@ -76,6 +77,15 @@ if (shadows) {
 
 const world = new World(shadows, LOW_Q);
 const remotes = new RemotePlayers(world.scene, shadows);
+
+// ── вид от 3-го лица (как в Veloren): свой воксельный аватар + откат камеры ──
+const selfRig = makeHeroRig();
+selfRig.group.visible = false;
+world.scene.add(selfRig.group);
+let selfPhase = 0;
+let thirdPerson = localStorage.getItem('pmmo.view3') === '1';
+const TOOL2CHAR: Record<string, string> = { axe: 'a', spear: 's', bow: 'w', revolver: 'r', sniper: 'n', rifle: 'k' };
+const _tpDir = new THREE.Vector3();
 const animalsView = new Animals(world.scene);
 const smokeField = new SmokeField(world.scene);
 
@@ -582,15 +592,28 @@ function selectTool(tool: ToolId): void {
   document.querySelectorAll('#hotbar .hslot[data-tool]').forEach((el) => {
     el.classList.toggle('sel', (el as HTMLElement).dataset.tool === tool);
   });
-  axe.visible = joined && tool === 'axe';
-  spearMesh.visible = joined && tool === 'spear';
-  bowMesh.visible = joined && tool === 'bow';
-  revolverMesh.visible = joined && tool === 'revolver';
-  sniperMesh.visible = joined && tool === 'sniper';
-  rifleMesh.visible = joined && tool === 'rifle';
+  const fp = joined && !thirdPerson;
+  axe.visible = fp && tool === 'axe';
+  spearMesh.visible = fp && tool === 'spear';
+  bowMesh.visible = fp && tool === 'bow';
+  revolverMesh.visible = fp && tool === 'revolver';
+  sniperMesh.visible = fp && tool === 'sniper';
+  rifleMesh.visible = fp && tool === 'rifle';
   // прицел снайперки: оптика-оверлей + зум только со снайперкой
   const scopeEl = document.getElementById('scope');
   if (scopeEl) scopeEl.classList.toggle('on', joined && tool === 'sniper');
+  // инструмент в кисти своего аватара (для 3-го лица)
+  for (const c of [...selfRig.heldSlot.children]) selfRig.heldSlot.remove(c);
+  selfRig.heldSlot.add(makeHeldTool(TOOL2CHAR[tool] ?? 'a'));
+}
+
+/** Переключение вида 1-е/3-е лицо (клавиша O / кнопка 👁). */
+function setThirdPerson(on: boolean): void {
+  thirdPerson = on;
+  localStorage.setItem('pmmo.view3', on ? '1' : '0');
+  selfRig.group.visible = on && joined;
+  selectTool(activeTool); // перегейтит видимость оружия 1-го лица
+  document.getElementById('btn-view')?.classList.toggle('on', on);
 }
 
 /** Рядом ли горящий костёр (жарка). */
@@ -1103,6 +1126,20 @@ document.getElementById('btn-chat')!.addEventListener('click', () => {
   if (chatInput.style.display === 'block') closeChat(true);
   else openChat();
 });
+
+// вид от 3-го лица: клавиша O + кнопка 👁 в тулбаре
+window.addEventListener('keydown', (e) => {
+  if (!joined || document.activeElement === chatInput) return;
+  if (e.code === 'KeyO') setThirdPerson(!thirdPerson);
+});
+{
+  const viewBtn = document.createElement('button');
+  viewBtn.id = 'btn-view';
+  viewBtn.textContent = '👁';
+  viewBtn.title = 'Вид от 3-го лица [O]';
+  viewBtn.addEventListener('click', () => setThirdPerson(!thirdPerson));
+  document.getElementById('toolbar')?.appendChild(viewBtn);
+}
 
 // режим стройки: B / кнопка 📐, детали — клик или клавиши 1-4
 document.getElementById('btn-build')!.addEventListener('click', () => setBuildMode(!buildMode));
@@ -1782,7 +1819,7 @@ nameEl.value = localStorage.getItem('p7.name')
   ?? tg?.initDataUnsafe?.user?.first_name
   ?? '';
 // выбранный сервер (лобби)
-let selectedRoom: { id: string; name: string; locked: boolean } = { id: 'official', name: 'ПОЛИГОН-7 · Официальный', locked: false };
+let selectedRoom: { id: string; name: string; locked: boolean } = { id: 'official', name: 'ПОЛИГОН-MMO · Официальный', locked: false };
 
 interface RoomMeta { id: string; name: string; players: number; maxPlayers: number; locked: boolean; difficulty: string; official: boolean; wipeAt: number }
 
@@ -2171,8 +2208,30 @@ function frame(): void {
     camera.rotation.y = controller.yaw;
     camera.rotation.x = controller.pitch + kick;
 
+    // 3-е лицо: откат камеры назад по взгляду с коллизией о рельеф
+    selfRig.group.visible = thirdPerson;
+    if (thirdPerson) {
+      camera.getWorldDirection(_tpDir);
+      let back = 4.6;
+      for (let d = 0.4; d <= 4.6; d += 0.4) {
+        const px = camera.position.x - _tpDir.x * d;
+        const py = camera.position.y - _tpDir.y * d + 0.2;
+        const pz = camera.position.z - _tpDir.z * d;
+        if (py < groundAt(px, pz) + 0.35) { back = Math.max(0.6, d - 0.4); break; }
+      }
+      camera.position.addScaledVector(_tpDir, -back);
+      camera.position.y += 0.25;
+      // свой аватар: позиция/поворот/анимации
+      selfRig.group.position.set(selfState.x, selfState.y, selfState.z);
+      selfRig.group.rotation.y = controller.yaw;
+      if (movingNow) selfPhase += dt * (inp.run ? 12 : 9);
+      const selfSw = movingNow ? Math.sin(selfPhase) : 0;
+      const spr = swingT < 1 && !isRangedTool(activeTool) ? swingT : -1;
+      heroPose(selfRig, dt, movingNow, selfSw, spr, isRangedTool(activeTool));
+    }
+
     // анимация оружия: замах-удар 0.28 c + покачивание при ходьбе
-    if (activeTool === 'axe') axe.visible = true;
+    if (activeTool === 'axe') axe.visible = !thirdPerson;
     swingT = Math.min(swingT + dt / 0.28, 1);
     const sw = Math.sin(swingT * Math.PI);
     axe.rotation.x = -0.25 - sw * 1.15;

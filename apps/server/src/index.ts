@@ -1,4 +1,4 @@
-// ПОЛИГОН-7: сервер. Статика + лобби серверов-комнат + WebSocket-игра.
+// ПОЛИГОН-MMO: сервер. Статика + лобби серверов-комнат + WebSocket-игра.
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -492,4 +492,4 @@ setInterval(() => {
 }, 1000 / TICK_RATE);
 
 await app.listen({ port: PORT, host: HOST });
-app.log.info(`ПОЛИГОН-7 сервер: http://${HOST}:${PORT}`);
+app.log.info(`ПОЛИГОН-MMO сервер: http://${HOST}:${PORT}`);

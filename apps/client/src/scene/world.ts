@@ -175,15 +175,24 @@ export class World {
       return m;
     };
 
-    mk('trunk', new THREE.CylinderGeometry(0.14, 0.22, 1.1, 5), new THREE.MeshStandardMaterial({ color: '#5d4630', flatShading: true }), pineAll.length);
+    // воксельная ель в стиле Veloren: ярусы квадратных «лап» + квадратный ствол
+    const voxTier = (r: number, h: number, y: number): THREE.BufferGeometry => {
+      const g = new THREE.BoxGeometry(r * 2, h, r * 2);
+      g.translate(0, y, 0);
+      return g;
+    };
+    mk('trunk', new THREE.BoxGeometry(0.3, 1.1, 0.3), new THREE.MeshStandardMaterial({ color: '#5d4630', flatShading: true }), pineAll.length);
     const leafMat = new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true });
-    mk('leaf1', new THREE.ConeGeometry(1.35, 1.7, 6), leafMat, pineAll.length, true);
-    mk('leaf2', new THREE.ConeGeometry(1.05, 1.5, 6), leafMat, pineAll.length, true);
-    mk('leaf3', new THREE.ConeGeometry(0.7, 1.3, 6), leafMat, pineAll.length, true);
-    mk('cap', new THREE.ConeGeometry(0.55, 0.7, 6), new THREE.MeshStandardMaterial({ color: '#dbe4e0', flatShading: true }), snows.length);
-    mk('rock', new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true }), rocks.length);
-    mk('bush', new THREE.IcosahedronGeometry(0.65, 0), new THREE.MeshStandardMaterial({ color: '#3f6a3a', flatShading: true }), bushes.length);
-    mk('berry', new THREE.SphereGeometry(0.055, 5, 5), new THREE.MeshStandardMaterial({ color: '#c9503e', flatShading: true }), bushes.length * 5);
+    mk('leaf1', voxTier(1.25, 0.85, 0), leafMat, pineAll.length, true);
+    mk('leaf2', voxTier(0.95, 0.8, 0), leafMat, pineAll.length, true);
+    mk('leaf3', voxTier(0.62, 0.75, 0), leafMat, pineAll.length, true);
+    mk('cap', voxTier(0.34, 0.55, 0), new THREE.MeshStandardMaterial({ color: '#dbe4e0', flatShading: true }), snows.length);
+    // воксельный валун: куб со срезом (два бокса крестом)
+    const rockGeo = new THREE.BoxGeometry(1.5, 1.05, 1.3);
+    rockGeo.translate(0, 0.1, 0);
+    mk('rock', rockGeo, new THREE.MeshStandardMaterial({ color: '#77837a', flatShading: true }), rocks.length);
+    mk('bush', new THREE.BoxGeometry(1.0, 0.75, 1.0), new THREE.MeshStandardMaterial({ color: '#3f6a3a', flatShading: true }), bushes.length);
+    mk('berry', new THREE.BoxGeometry(0.09, 0.09, 0.09), new THREE.MeshStandardMaterial({ color: '#c9503e', flatShading: true }), bushes.length * 5);
 
     const green1 = new THREE.Color('#2f5038'), green2 = new THREE.Color('#3a5c40');
     const paleSnow = new THREE.Color('#5f7a68');
