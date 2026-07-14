@@ -14,6 +14,7 @@ import {
 import { World, nightK } from './scene/world.js';
 import { RemotePlayers, makeHeldTool } from './scene/players.js';
 import { makeHeroRig, heroPose } from './scene/voxrigs.js';
+import { applyHotbarIcons } from './scene/icons.js';
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Animals } from './scene/animals.js';
 import { SmokeField } from './scene/smoke.js';
@@ -1132,6 +1133,7 @@ window.addEventListener('keydown', (e) => {
   if (!joined || document.activeElement === chatInput) return;
   if (e.code === 'KeyO') setThirdPerson(!thirdPerson);
 });
+applyHotbarIcons();
 {
   const viewBtn = document.createElement('button');
   viewBtn.id = 'btn-view';
