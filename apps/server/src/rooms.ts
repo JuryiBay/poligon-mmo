@@ -47,7 +47,7 @@ export class RoomManager {
 
   constructor(private dbDir: string | null, private officialDbPath: string, private log?: { info: (o: unknown, m?: string) => void }) {
     // официальная комната — на существующем мировом файле (тот же мир, что был)
-    this.rooms.set('official', this.boot('official', 'ПОЛИГОН-7 · Официальный', DEFAULT_CONFIG, '', '', officialDbPath, true, WIPE_PERIOD_MS));
+    this.rooms.set('official', this.boot('official', 'ПОЛИГОН-MMO · Официальный', DEFAULT_CONFIG, '', '', officialDbPath, true, WIPE_PERIOD_MS));
   }
 
   private boot(id: string, name: string, config: GameConfig, password: string, creatorToken: string, dbPath: string | null, official: boolean, wipeMs: number): Room {
