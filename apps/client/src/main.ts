@@ -446,7 +446,11 @@ let buildMode = false;
 let selectedPiece: StructKind = 'foundation';
 let ghost: THREE.Group | null = null;
 let ghostKey = '';
-let ghostTarget: { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean; reason: string | null } | null = null;
+interface GhostTarget {
+  kind: StructKind; gx: number; gz: number; et: EdgeType | null;
+  ok: boolean; reason: string | null; y: number;
+}
+let ghostTarget: GhostTarget | null = null;
 
 function toast(msg: string): void {
   toastEl.textContent = msg;
@@ -610,7 +614,7 @@ function floatText(text: string): void {
 }
 
 /** Куда встанет деталь: точка, куда смотришь (наклон камеры двигает дальность). */
-function computeGhostTarget(): { kind: StructKind; gx: number; gz: number; et: EdgeType | null; ok: boolean; y: number } | null {
+function computeGhostTarget(): GhostTarget | null {
   if (!selfState) return null;
   const fx = -Math.sin(controller.yaw), fz = -Math.cos(controller.yaw);
   const down = Math.max(0.12, -Math.sin(controller.pitch)); // смотришь ниже — ближе
@@ -2073,8 +2077,9 @@ function frame(): void {
 
     // удар/постановка: локальный отклик мгновенно, правда — за сервером
     // авто-оружие (автомат) стреляет по своему быстрому кулдауну, а не по общему 450мс
-    const autoFire = !buildMode && isRangedTool(activeTool) && !!RANGED[activeTool].auto;
-    const attackInterval = autoFire ? RANGED[activeTool].cooldownMs : HARVEST_COOLDOWN_MS + 50;
+    const rangedStats = isRangedTool(activeTool) ? RANGED[activeTool] : null;
+    const autoFire = !buildMode && !!rangedStats?.auto;
+    const attackInterval = autoFire && rangedStats ? rangedStats.cooldownMs : HARVEST_COOLDOWN_MS + 50;
     if (controller.attackHeld && now - lastSwing >= attackInterval) {
       lastSwing = now;
       if (buildMode) {
@@ -2197,7 +2202,8 @@ function frame(): void {
     updateAbilityBar();
 
     // радиация: индикатор в зоне
-    const inRad = MONUMENTS.some((m) => m.rad && Math.hypot(m.x - selfState.x, m.z - selfState.z) < m.r);
+    const inRad = selfState != null &&
+      MONUMENTS.some((m) => m.rad && Math.hypot(m.x - selfState!.x, m.z - selfState!.z) < m.r);
     const radEl = document.getElementById('rad-warn') as HTMLElement;
     radEl.style.display = inRad ? 'block' : 'none';
     if (inRad) tipOnce('rad', '☢ <b>РАДИАЦИЯ!</b> Реактор жжёт здоровье. Одежда снижает урон. Хватай лут и уходи!');
