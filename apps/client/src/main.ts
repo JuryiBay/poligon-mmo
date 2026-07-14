@@ -5,7 +5,7 @@ import {
   BuildState, BUILD_COST, CELL, groundAt, terrainH,
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
   invGet, hasCost, TOOLS, RECIPES, RANGED, isRangedTool, FIRE_WARM_RADIUS,
-  tokenTag, structureCenter, WORLD_RADIUS, MONUMENTS,
+  tokenTag, structureCenter, WORLD_RADIUS, MONUMENTS, SNOW_Z, riverCenterX,
   SKILLS, levelForXp, pointsAvailable, xpForLevel, boostMulFor, boostMsFor, WIPE_PERIOD_MS,
   BERSERK_CD, HEAL_CD, SPRINT_CD, DASH_CD, SMOKE_CD, type Skills,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
@@ -18,11 +18,12 @@ import { applyHotbarIcons, applyCraftIcons, prewarmItemIcons, itemIconURL } from
 import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './scene/structures.js';
 import { Animals } from './scene/animals.js';
 import { SmokeField } from './scene/smoke.js';
+import { Airdrops } from './scene/airdrop.js';
 import { loadWeapon, cloneWeapon } from './scene/weapons.js';
 import { disposeObject } from './scene/dispose.js';
 import { Controller } from './input.js';
 import { Net } from './net.js';
-import { initAudio, sfx } from './sound.js';
+import { initAudio, sfx, ambient, crunch } from './sound.js';
 import { t, getLang, setLang, applyI18n } from './i18n.js';
 
 // единый адаптивный тулбар: собираем разбросанные кнопки в flex-ряд (иначе на телефоне уезжали за край)
@@ -89,6 +90,7 @@ const TOOL2CHAR: Record<string, string> = { axe: 'a', spear: 's', bow: 'w', revo
 const _tpDir = new THREE.Vector3();
 const animalsView = new Animals(world.scene);
 const smokeField = new SmokeField(world.scene);
+const airdrops = new Airdrops(world.scene);
 
 // онбординг: 3D-маркер над ближайшей сосной («руби дерево» — первый шаг)
 const onboardMarker = (() => {
@@ -1023,6 +1025,12 @@ const net = new Net({
       remotes.wound(sid, false); // лёгкая вспышка у чужого (эффект каста)
     }
   },
+  onAirdrop(x, z, landAt, bagId) {
+    airdrops.spawn(x, z, landAt, bagId);
+    addChatLine('✈', 'ГУЛ САМОЛЁТА — авиасброс на подходе! Ищи столб дыма.', true);
+    floatText('✈ АВИАСБРОС!');
+    sfx.plane();
+  },
   onSmoke(x, y, z, until) {
     smokeField.spawn(x, y, z, until, net.serverNow());
     sfx.fall();
@@ -1330,6 +1338,15 @@ function drawMap(): void {
     ctx.fillStyle = '#e8e4d8';
     ctx.fillText((m.rad ? '☢ ' : '') + m.label, mx + 9, mz + 4);
   }
+  // авиасбросы
+  ctx.font = '12px monospace';
+  for (const d of airdrops.markers()) {
+    ctx.fillStyle = '#ff8844';
+    ctx.fillText('📦 СБРОС', toS(d.x) + 8, toS(d.z) + 4);
+    ctx.beginPath();
+    ctx.arc(toS(d.x), toS(d.z), 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = '#9db3a4';
   ctx.font = '14px monospace';
   ctx.fillText('С', cv.width / 2 - 4, 16);
@@ -1380,6 +1397,15 @@ function drawMinimap(nowMs: number): void {
     ctx.beginPath();
     ctx.arc(toS(m.x), toS(m.z), 2.4, 0, Math.PI * 2);
     ctx.fill();
+  }
+  // авиасбросы — пульсирующие маркеры
+  for (const d of airdrops.markers()) {
+    const r = 3 + Math.sin(nowMs / 180) * 1.2;
+    ctx.strokeStyle = '#ff8844';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(toS(d.x), toS(d.z), r, 0, Math.PI * 2);
+    ctx.stroke();
   }
   // я — стрелка по взгляду
   if (selfState) {
@@ -2203,7 +2229,7 @@ function frame(): void {
     stepAccum += dt;
     if (movingNow && stepAccum > (inp.run ? 0.28 : 0.4)) {
       stepAccum = 0;
-      sfx.step(!!inp.run);
+      if (selfState && selfState.z < SNOW_Z) crunch(!!inp.run); else sfx.step(!!inp.run);
     }
     const sprinting = performance.now() < localSprintUntil;
     const scoped = activeTool === 'sniper'; // зум оптики
@@ -2299,6 +2325,15 @@ function frame(): void {
 
   animalsView.update(dt);
   smokeField.update(serverNow, dt);
+  if (selfState) {
+    ambient.update(
+      nightK(serverNow),
+      selfState.z < SNOW_Z,
+      Math.abs(selfState.x - riverCenterX(selfState.z)),
+      dt * 1000,
+    );
+  }
+  airdrops.update(serverNow, performance.now() / 1000, (id) => bagData.has(id));
   if (joined) { drawMinimap(Date.now()); updateOnboard(Date.now()); }
   // дождь и вой
   const raining = isRaining(serverNow);

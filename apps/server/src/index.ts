@@ -418,6 +418,10 @@ function tickRoom(room: Room, dt: number, nowMs: number): void {
 
   for (const bag of game.tickCrates(nowMs)) bc({ t: 'bag', bag });
 
+  const drop = game.tickAirdrop(nowMs, room.game.playersOnline());
+  if (drop.announce) bc({ t: 'airdrop', x: drop.announce.x, z: drop.announce.z, landAt: drop.announce.landAt, bagId: drop.announce.bagId });
+  if (drop.landed) bc({ t: 'bag', bag: drop.landed });
+
   for (const boom of game.tickBombs(nowMs)) {
     bc({ t: 'boom', x: boom.x, y: boom.y, z: boom.z });
     for (const id2 of boom.gone) { bc({ t: 'structGone', id: id2 }); if (db) db.deleteStructure(id2); }

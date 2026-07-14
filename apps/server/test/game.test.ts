@@ -1144,3 +1144,28 @@ describe('Game', () => {
     expect(dist).toBeLessThan(WALK_SPEED * 1.25);
   });
 });
+
+describe('авиасброс', () => {
+  test('анонс → приземление жирного мешка через 12с', () => {
+    const g = new Game();
+    (g as unknown as { nextAirdropAt: number }).nextAirdropAt = 1; // форсируем время
+    const t0 = 1_000_000;
+    const ann = g.tickAirdrop(t0, 1);
+    expect(ann.announce).toBeTruthy();
+    const a = ann.announce!;
+    expect(Math.hypot(a.x, a.z)).toBeLessThan(450);
+    // до приземления мешка нет
+    expect(g.tickAirdrop(t0 + 5000, 1).landed).toBeUndefined();
+    const land = g.tickAirdrop(a.landAt + 1, 1);
+    expect(land.landed).toBeTruthy();
+    expect(land.landed!.id).toBe(a.bagId);
+    const inv = land.landed!.inv;
+    expect((inv.gunpowder ?? 0)).toBeGreaterThanOrEqual(30);
+    expect((inv.bullet ?? 0)).toBeGreaterThanOrEqual(15);
+  });
+  test('без игроков сброс не начинается', () => {
+    const g = new Game();
+    (g as unknown as { nextAirdropAt: number }).nextAirdropAt = 1;
+    expect(g.tickAirdrop(1_000_000, 0).announce).toBeUndefined();
+  });
+});

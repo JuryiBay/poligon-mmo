@@ -113,6 +113,7 @@ export type ServerMsg =
   | { t: 'kill'; killer: string; victim: string }
   | { t: 'bag'; bag: LootBag }
   | { t: 'bagGone'; id: number }
+  | { t: 'airdrop'; x: number; z: number; landAt: number; bagId: number }
   | { t: 'chat'; from: string; text: string }
   | { t: 'pong'; ts: number; time: number }
   | { t: 'error'; message: string };

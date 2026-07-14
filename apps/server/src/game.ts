@@ -144,6 +144,9 @@ export class Game {
   private animalSeq = 0;
   private animalsSpawned = false;
   private animalRespawns: Array<{ kind: AnimalKind; at: number }> = [];
+  playersOnline(): number { return this.players.size; }
+  private nextAirdropAt = 0;
+  private pendingAirdrop: { x: number; z: number; landAt: number; bagId: number } | null = null;
   private bombs: Array<{ structId: number; at: number; x: number; y: number; z: number }> = [];
   private grenades: Array<{ at: number; x: number; y: number; z: number; ownerId: string; ownerTag: string }> = [];
   private smokes: Array<{ x: number; y: number; z: number; until: number }> = [];
@@ -975,6 +978,40 @@ export class Game {
       }
     }
     return loot;
+  }
+
+  /** АВИАСБРОС: раз в ~20 мин при живых игроках — жирный ящик в случайной точке суши.
+   *  Возвращает события для broadcast: анонс (самолёт летит) и приземление (мешок). */
+  tickAirdrop(now: number, online: number): { announce?: { x: number; z: number; landAt: number; bagId: number }; landed?: LootBag } {
+    const AIRDROP_PERIOD_MS = 20 * 60_000;
+    const AIRDROP_FLY_MS = 12_000;
+    const AIRDROP_TTL_MS = 10 * 60_000;
+    if (this.pendingAirdrop && now >= this.pendingAirdrop.landAt) {
+      const p = this.pendingAirdrop;
+      this.pendingAirdrop = null;
+      let inv = this.rollLoot(true);
+      for (const [k, v] of Object.entries(this.rollLoot(true))) inv = invAdd(inv, k as never, (v as number) ?? 0);
+      inv = invAdd(inv, 'gunpowder' as never, 30);
+      inv = invAdd(inv, 'bullet' as never, 15);
+      const bag: LootBag = { id: p.bagId, x: p.x, y: Math.max(terrainH(p.x, p.z), 0.35), z: p.z, inv };
+      this.bags.set(bag.id, { ...bag, expiresAt: now + AIRDROP_TTL_MS });
+      return { landed: bag };
+    }
+    if (this.pendingAirdrop || online <= 0) return {};
+    if (this.nextAirdropAt === 0) { this.nextAirdropAt = now + AIRDROP_PERIOD_MS / 2; return {}; } // первый — через ~10 мин
+    if (now < this.nextAirdropAt) return {};
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 40 + Math.random() * 380;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (terrainH(x, z) < 1.5) continue;
+      if (MONUMENTS.some((m) => Math.hypot(x - m.x, z - m.z) < m.r + 8)) continue;
+      this.pendingAirdrop = { x, z, landAt: now + AIRDROP_FLY_MS, bagId: ++this.bagSeq };
+      this.nextAirdropAt = now + AIRDROP_PERIOD_MS + Math.random() * 5 * 60_000;
+      return { announce: { ...this.pendingAirdrop } };
+    }
+    this.nextAirdropAt = now + 60_000; // не нашли точку — попробуем через минуту
+    return {};
   }
 
   /** Спавн лут-мешков на монументах. Возвращает новые мешки для broadcast. */

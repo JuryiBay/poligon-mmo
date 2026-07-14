@@ -60,6 +60,10 @@ export class World {
   private hemi: THREE.HemisphereLight;
   private water!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private starMat!: THREE.PointsMaterial;
+  private moon!: THREE.Mesh;
+  private moonMat!: THREE.MeshBasicMaterial;
+  private moonHalo!: THREE.Mesh;
+  private moonHaloMat!: THREE.MeshBasicMaterial;
   private fireLight!: THREE.PointLight;
   private flameOuter!: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
   private flameInner!: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
@@ -68,12 +72,12 @@ export class World {
   private DAY = {
     sky: new THREE.Color('#a9c3ce'), fogNear: 100, fogFar: 580,
     sunColor: new THREE.Color('#ffe2b8'), sunInt: 2.4, sunPos: new THREE.Vector3(140, 120, 70),
-    hemiInt: 0.75, stars: 0, fire: 14, water: new THREE.Color('#2e4a52'),
+    hemiInt: 0.95, stars: 0, fire: 14, water: new THREE.Color('#2e4a52'),
   };
   private NIGHT = {
-    sky: new THREE.Color('#0a1322'), fogNear: 50, fogFar: 400,
+    sky: new THREE.Color('#101a2c'), fogNear: 50, fogFar: 400,
     sunColor: new THREE.Color('#8fb4d8'), sunInt: 0.4, sunPos: new THREE.Vector3(-120, 130, -50),
-    hemiInt: 0.24, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
+    hemiInt: 0.34, stars: 0.9, fire: 55, water: new THREE.Color('#0d1c24'),
   };
 
   constructor(shadows: boolean, lowQ = false) {
@@ -84,7 +88,7 @@ export class World {
     this.scene.fog = new THREE.Fog(this.DAY.sky.clone(), this.DAY.fogNear, this.DAY.fogFar);
     this.scene.background = this.DAY.sky.clone();
 
-    this.hemi = new THREE.HemisphereLight('#bcd2de', '#33473a', 0.75);
+    this.hemi = new THREE.HemisphereLight('#bcd2de', '#3c5244', 0.95);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#ffe2b8', 2.4);
     this.sun.position.copy(this.DAY.sunPos);
@@ -194,7 +198,7 @@ export class World {
     mk('bush', new THREE.BoxGeometry(1.0, 0.75, 1.0), new THREE.MeshStandardMaterial({ color: '#3f6a3a', flatShading: true }), bushes.length);
     mk('berry', new THREE.BoxGeometry(0.09, 0.09, 0.09), new THREE.MeshStandardMaterial({ color: '#c9503e', flatShading: true }), bushes.length * 5);
 
-    const green1 = new THREE.Color('#2f5038'), green2 = new THREE.Color('#3a5c40');
+    const green1 = new THREE.Color('#3d6a4a'), green2 = new THREE.Color('#4a7854');
     const paleSnow = new THREE.Color('#5f7a68');
 
     pineAll.forEach((id, slot) => {
@@ -414,10 +418,25 @@ export class World {
       pts.push(Math.cos(a) * Math.cos(e) * R, Math.sin(e) * R + 5, Math.sin(a) * Math.cos(e) * R);
     }
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.starMat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 5, transparent: true, opacity: 0 });
+    this.starMat = new THREE.PointsMaterial({ color: '#cfe2ff', size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0 });
     this.stars = new THREE.Points(geo, this.starMat);
     this.stars.visible = false;
     this.scene.add(this.stars);
+    // луна: светящийся диск в стороне ночного света + мягкое гало
+    const moonDir = this.NIGHT.sunPos.clone().normalize();
+    this.moonMat = new THREE.MeshBasicMaterial({ color: '#e8eefc', transparent: true, opacity: 0, fog: false });
+    this.moon = new THREE.Mesh(new THREE.CircleGeometry(38, 24), this.moonMat);
+    this.moon.position.copy(moonDir.multiplyScalar(1350));
+    this.moon.lookAt(0, 0, 0);
+    this.moon.visible = false;
+    this.scene.add(this.moon);
+    const haloMat = new THREE.MeshBasicMaterial({ color: '#9db8e8', transparent: true, opacity: 0, fog: false });
+    this.moonHalo = new THREE.Mesh(new THREE.CircleGeometry(64, 24), haloMat);
+    this.moonHalo.position.copy(this.moon.position.clone().multiplyScalar(1.001));
+    this.moonHalo.lookAt(0, 0, 0);
+    this.moonHalo.renderOrder = -1;
+    this.moonHaloMat = haloMat;
+    this.scene.add(this.moonHalo);
   }
 
   /** Ориентиры: недострой-база, костёр с искрами, радиовышка. */
@@ -617,6 +636,10 @@ export class World {
     this.hemi.intensity = THREE.MathUtils.lerp(this.DAY.hemiInt, this.NIGHT.hemiInt, k);
     this.starMat.opacity = THREE.MathUtils.lerp(this.DAY.stars, this.NIGHT.stars, k);
     this.stars.visible = this.starMat.opacity > 0.03;
+    this.moonMat.opacity = k * 0.95;
+    this.moonHaloMat.opacity = k * 0.16;
+    this.moon.visible = k > 0.05;
+    this.moonHalo.visible = k > 0.05;
     this.water.material.color.copy(this.DAY.water).lerp(this.NIGHT.water, k);
     this.water.position.y = 0.55 + Math.sin(t * 0.5) * 0.045;
 

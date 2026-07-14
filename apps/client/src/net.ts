@@ -10,6 +10,7 @@ export interface NetEvents {
   onXp(xp: number, skills: Skills): void;
   onSkillFx(id: string, which: string): void;
   onSmoke(x: number, y: number, z: number, until: number): void;
+  onAirdrop(x: number, z: number, landAt: number, bagId: number): void;
   onVitals(v: Vitals): void;
   onGear(items: string[]): void;
   onChestInv(id: number, inv: Inventory): void;
@@ -87,6 +88,7 @@ export class Net {
         case 'xp': this.events.onXp(msg.xp, msg.skills); break;
         case 'skillfx': this.events.onSkillFx(msg.id, msg.which); break;
         case 'smoke': this.events.onSmoke(msg.x, msg.y, msg.z, msg.until); break;
+        case 'airdrop': this.events.onAirdrop(msg.x, msg.z, msg.landAt, msg.bagId); break;
         case 'hitmark': this.events.onHitmark(msg.damage, !!msg.head); break;
         case 'wound': this.events.onWound(msg.id, msg.head); break;
         case 'death': this.events.onDeath(msg.by); break;
