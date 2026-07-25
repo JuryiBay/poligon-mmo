@@ -6,6 +6,7 @@ import {
   MELEE_ARC_DOT, LOOT_RANGE, PLAYER_MAX_HP, WATER_LEVEL,
   invGet, hasCost, TOOLS, RECIPES, RANGED, isRangedTool, FIRE_WARM_RADIUS,
   tokenTag, structureCenter, WORLD_RADIUS, MONUMENTS, SNOW_Z, riverCenterX,
+  TRADES, TRADE_RANGE, BOAT_ENTER_RANGE,
   SKILLS, levelForXp, pointsAvailable, xpForLevel, boostMulFor, boostMsFor, WIPE_PERIOD_MS,
   BERSERK_CD, HEAL_CD, SPRINT_CD, DASH_CD, SMOKE_CD, type Skills,
   type PlayerState, type InputCmd, type NetPlayer, type Inventory,
@@ -19,6 +20,7 @@ import { StructureMeshes, buildStructureMesh, ghostOkMat, ghostBadMat } from './
 import { Animals } from './scene/animals.js';
 import { SmokeField } from './scene/smoke.js';
 import { Airdrops } from './scene/airdrop.js';
+import { Boats, Trader } from './scene/boats.js';
 import { loadWeapon, cloneWeapon } from './scene/weapons.js';
 import { disposeObject } from './scene/dispose.js';
 import { Controller } from './input.js';
@@ -91,6 +93,11 @@ const _tpDir = new THREE.Vector3();
 const animalsView = new Animals(world.scene);
 const smokeField = new SmokeField(world.scene);
 const airdrops = new Airdrops(world.scene);
+const boatsView = new Boats(world.scene);
+const traderView = new Trader(world.scene);
+let myBoatId: number | null = null;
+let myBoatDriver = false;
+let myBoatOffset = 0.25;
 
 // онбординг: 3D-маркер над ближайшей сосной («руби дерево» — первый шаг)
 const onboardMarker = (() => {
@@ -452,6 +459,60 @@ function toggleSkillPanel(): void {
   if (open) { renderSkillTree(); releaseCursor(); }
 }
 
+/** Контекстное действие E (клавиша и тач-кнопка): лодка/торговец/лут/сундук/дверь/вода. */
+function doContextAction(): void {
+  if (!joined) return;
+  if (openChestId !== null) { closeChestPanel(); return; }
+  if (myBoatId !== null) { net.sendBoatExit(); sfx.tick(); return; }
+  if (tradePanelOpen()) { closeTradePanel(); return; }
+  const traderPos = traderView.pos();
+  if (selfState && traderPos && Math.hypot(selfState.x - traderPos.x, selfState.z - traderPos.z) < TRADE_RANGE) {
+    openTradePanel();
+    return;
+  }
+  const boatNear = selfState ? boatsView.nearest(selfState.x, selfState.z, BOAT_ENTER_RANGE) : null;
+  const bagId = nearestBag();
+  const chestId = nearestChest();
+  const doorId = nearestDoor();
+  if (bagId !== null) { net.sendLoot(bagId); sfx.loot(); }
+  else if (chestId !== null) { net.sendChestOpen(chestId); }
+  else if (doorId !== null) { net.sendUse(doorId); sfx.hitWood(); }
+  else if (boatNear !== null) { net.sendBoatEnter(boatNear); sfx.tick(); }
+  else if (nearWater()) { net.sendDrink(); sfx.loot(); }
+}
+
+// ── панель торговца ──
+function tradePanelOpen(): boolean {
+  return document.getElementById('trade-panel')?.style.display === 'flex';
+}
+function closeTradePanel(): void {
+  const el = document.getElementById('trade-panel');
+  if (el) el.style.display = 'none';
+}
+function openTradePanel(): void {
+  const el = document.getElementById('trade-panel');
+  if (!el) return;
+  const list = document.getElementById('trade-list')!;
+  list.innerHTML = '';
+  TRADES.forEach((offer, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'craft-item';
+    btn.style.pointerEvents = 'auto';
+    const can = hasCost(inv, offer.give);
+    btn.disabled = !can;
+    btn.style.opacity = can ? '1' : '0.45';
+    btn.textContent = offer.label;
+    btn.addEventListener('click', () => {
+      net.sendTrade(idx);
+      sfx.loot();
+      setTimeout(openTradePanel, 250); // обновить доступность после обмена
+    });
+    list.appendChild(btn);
+  });
+  el.style.display = 'flex';
+  releaseCursor();
+}
+
 // стройка
 const buildState = new BuildState();
 let myTag = '';
@@ -474,8 +535,14 @@ function updateGoals(): void {
   const g1 = invGet(inv, 'wood') >= 100;
   const g2 = Array.from(buildState.all.values()).some((st) => st.kind === 'foundation' && st.ownerTag === myTag);
   const g3 = Array.from(buildState.all.values()).some((st) => st.kind === 'campfire' && st.ownerTag === myTag);
+  const g4 = Array.from(buildState.all.values()).some((st) => st.kind === 'fence' && st.ownerTag === myTag);
   const panel = document.getElementById('goals') as HTMLElement;
-  if (g1 && g2 && g3) { panel.style.display = 'none'; localStorage.setItem('p7.goalsdone', '1'); return; }
+  if (g1 && g2 && g3 && g4) {
+    panel.style.display = 'none';
+    localStorage.setItem('p7.goalsdone', '1');
+    tipOnce('goals-next', '🎯 База стоит! Дальше: найди 🎒 торговца у монументов, жди ✈ авиасброс и не пропусти реку — по ней плавает 🛶 лодка (крафт у верстака).');
+    return;
+  }
   if (localStorage.getItem('p7.goalsdone') === '1') { panel.style.display = 'none'; return; }
   panel.style.display = 'block';
   const mark = (id: string, done: boolean, txt: string) => {
@@ -486,6 +553,7 @@ function updateGoals(): void {
   mark('goal1', g1, `Собери дерево (${invGet(inv, 'wood')}/100) — руби сосны`);
   mark('goal2', g2, 'Поставь фундамент (B → 1)');
   mark('goal3', g3, 'Построй костёр (B → 5) до ночи');
+  mark('goal4', g4, 'Огородись забором (B → Забор, можно прямо на землю)');
 }
 
 function updateOnboard(nowMs: number): void {
@@ -882,11 +950,26 @@ const net = new Net({
   },
   onJoined(p: NetPlayer) { remotes.add(p); },
   onLeft(id: string) { remotes.remove(id); },
-  onSnap(time, last, players, animalList) {
+  onSnap(time, last, players, animalList, boats, trader) {
     animalsView.sync(animalList);
+    boatsView.sync(boats);
+    traderView.sync(trader);
     remotes.onSnap(time, players, selfId);
+    const mine = boats.find((b) => b.driver === selfId || b.pass === selfId) ?? null;
+    myBoatId = mine ? mine.id : null;
+    myBoatDriver = !!mine && mine.driver === selfId;
+    myBoatOffset = myBoatDriver ? 0.25 : -0.85;
     const me = players.find((p) => p.id === selfId);
     if (!me || !selfState) return;
+    if (mine) {
+      // на лодке пешее предсказание выключено — позицию даёт сервер (кадр сгладит по лодке)
+      pending = [];
+      selfState = {
+        x: me.x, y: me.y, z: me.z, vy: 0,
+        yaw: controller.yaw, pitch: controller.pitch, grounded: true,
+      };
+      return;
+    }
     // реконсиляция: откат к серверу + повтор непринятых команд
     pending = pending.filter((c) => c.seq > last);
     let st: PlayerState = {
@@ -1132,6 +1215,7 @@ chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') closeChat(true);
   if (e.key === 'Escape') closeChat(false);
 });
+document.getElementById('trade-close')?.addEventListener('click', () => closeTradePanel());
 document.getElementById('btn-chat')!.addEventListener('click', () => {
   if (chatInput.style.display === 'block') closeChat(true);
   else openChat();
@@ -1145,6 +1229,14 @@ window.addEventListener('keydown', (e) => {
 applyHotbarIcons();
 applyCraftIcons();
 prewarmItemIcons();
+{
+  const ctxBtn = document.createElement('button');
+  ctxBtn.id = 'btn-ctx';
+  ctxBtn.textContent = '✋E';
+  ctxBtn.title = 'Действие: сесть/выйти/торговать/лут [E]';
+  ctxBtn.addEventListener('click', () => doContextAction());
+  document.getElementById('toolbar')?.appendChild(ctxBtn);
+}
 {
   const viewBtn = document.createElement('button');
   viewBtn.id = 'btn-view';
@@ -1168,16 +1260,7 @@ window.addEventListener('keydown', (e) => {
     panel.classList.toggle('open');
     if (panel.classList.contains('open')) releaseCursor();
   }
-  if (e.code === 'KeyE' && joined) {
-    if (openChestId !== null) { closeChestPanel(); return; }
-    const bagId = nearestBag();
-    const chestId = nearestChest();
-    const doorId = nearestDoor();
-    if (bagId !== null) { net.sendLoot(bagId); sfx.loot(); }
-    else if (chestId !== null) { net.sendChestOpen(chestId); }
-    else if (doorId !== null) { net.sendUse(doorId); sfx.hitWood(); }
-    else if (nearWater()) { net.sendDrink(); sfx.loot(); }
-  }
+  if (e.code === 'KeyE' && joined) doContextAction();
   if (e.code === 'Escape') closeChestPanel();
   if (e.code === 'KeyM' && joined) toggleMap();
   if (e.code === 'KeyK' && joined) toggleSkillPanel();
@@ -1583,6 +1666,7 @@ let pendingCraft: { label: string; at: number } | null = null;
 let lastStructHp: { id: number; hp: number } | null = null;
 void lastStructHp;
 const ICONS: Record<string, string> = {
+  boat: '🛶',
   wood: '🪵', stone: '🪨', berries: '🫐', meat: '🍖', cookedmeat: '🍗', hide: '🐾',
   scrap: '🔩', gears: '⚙️', spring: '🌀', wire: '🧵', electronics: '📟', cloth: '🧶',
   spear: '🔱', bow: '🏹', arrow: '➶', bomb: '💣', revolver: '🔫', bullet: '••',
@@ -1742,6 +1826,7 @@ function refreshInvPanel(): void {
         }
         if (FOOD_ITEMS.has(id)) { net.sendEat(); sfx.loot(); }
         else if (CLOTHES.has(id)) { net.sendEquip(id); sfx.hitWood(); }
+        else if (id === 'boat') { net.sendBoatPlace(); sfx.hitWood(); }
         else if (TOOL_ITEMS.has(id)) { selectTool(id as ToolId); sfx.tick(); }
         else floatText(ITEM_DESC[id] ?? (ITEM_NAMES[id] ?? id));
       });
@@ -2135,8 +2220,20 @@ function frame(): void {
       boost: performance.now() < localSprintUntil ? localSprintMul : undefined,
       dt,
     };
-    selfState = simStep(selfState, cmd, buildState.colliders());
-    pending.push(cmd);
+    if (myBoatId === null) {
+      selfState = simStep(selfState, cmd, buildState.colliders());
+      pending.push(cmd);
+    } else {
+      const bp = boatsView.viewPos(myBoatId);
+      if (bp) {
+        selfState = {
+          ...selfState,
+          x: bp.x + Math.sin(bp.yaw) * myBoatOffset,
+          z: bp.z + Math.cos(bp.yaw) * myBoatOffset,
+          y: WATER_LEVEL + 0.3, vy: 0, grounded: true,
+        };
+      }
+    }
     outbox.push(cmd);
     if (pending.length > 240) pending.splice(0, pending.length - 240);
 
@@ -2334,6 +2431,8 @@ function frame(): void {
     );
   }
   airdrops.update(serverNow, performance.now() / 1000, (id) => bagData.has(id));
+  boatsView.update(dt);
+  traderView.update(dt);
   if (joined) { drawMinimap(Date.now()); updateOnboard(Date.now()); }
   // дождь и вой
   const raining = isRaining(serverNow);
@@ -2443,7 +2542,12 @@ declare global {
       bags(): Array<{ id: number; x: number; z: number }>;
       animals(): Array<{ id: number; x: number; z: number }>;
       smokes(): Array<{ x: number; y: number; z: number; puffs: number; opacity: number }>;
-      giveAll(key: string): void;
+      giveAll(key: string, tp?: string): void;
+      boatPlace(): void;
+      boatEnter(): number | null;
+      boatExit(): void;
+      myBoat(): number | null;
+      traderPos(): { x: number; z: number } | null;
       soldier(): { loaded: boolean; worldHeight?: number; scale?: number };
       vitals(): { hunger: number; thirst: number; cold: number };
       tool(t?: string): string;
@@ -2484,7 +2588,12 @@ window.__dbg = {
   bags: () => Array.from(bagData.values()),
   animals: () => animalsView.positions(),
   smokes: () => smokeField.debug(),
-  giveAll: (key: string) => net.sendDev(key),
+  giveAll: (key: string, tp?: string) => net.sendDev(key, tp),
+  boatPlace: () => net.sendBoatPlace(),
+  boatEnter: () => { const id = selfState ? boatsView.nearest(selfState.x, selfState.z, BOAT_ENTER_RANGE) : null; if (id !== null) net.sendBoatEnter(id); return id; },
+  boatExit: () => net.sendBoatExit(),
+  myBoat: () => myBoatId,
+  traderPos: () => traderView.pos(),
   soldier: () => remotes.debugSoldier(),
   vitals: () => vitals,
   tool: (t?: string) => {

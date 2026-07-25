@@ -1169,3 +1169,55 @@ describe('авиасброс', () => {
     expect(g.tickAirdrop(1_000_000, 0).announce).toBeUndefined();
   });
 });
+
+describe('лодка', () => {
+  test('спуск на воду у берега, посадка, руление двигает лодку по воде', () => {
+    const g = new Game();
+    const p = g.addPlayer('b1', 'Лодочник', 0.5)!;
+    // ставим игрока на пляж лицом к морю (юг, +z — вода дальше от центра)
+    p.state.x = 0; p.state.z = 470; p.state.yaw = Math.PI; // yaw π → перед = +z (в море)
+    p.inv = invGet(p.inv, 'wood') >= 0 ? { ...p.inv, boat: 1 } : p.inv;
+    expect(g.boatPlace('b1')).toBe(true);
+    const boats = g.snapshotBoats();
+    expect(boats.length).toBe(1);
+    expect(g.boatEnter('b1', boats[0].id)).toBe(true);
+    // газ вперёд: очередь команд + тик
+    const cmds = Array.from({ length: 10 }, (_, i) => ({ seq: i + 1, mx: 0, my: 1, yaw: Math.PI, pitch: 0, jump: false, run: false, dt: 0.05 }));
+    g.queueInputs('b1', cmds);
+    g.tick(0.6);
+    const after = g.snapshotBoats()[0];
+    expect(Math.hypot(after.x - boats[0].x, after.z - boats[0].z)).toBeGreaterThan(1.5);
+    // игрок сидит на лодке
+    expect(Math.hypot(p.state.x - after.x, p.state.z - after.z)).toBeLessThan(1.5);
+    expect(g.boatExit('b1')).toBe(true);
+  });
+  test('лодку нельзя спустить на сушу', () => {
+    const g = new Game();
+    const p = g.addPlayer('b2', 'Сухопутный', 0.5)!;
+    p.state.x = 5; p.state.z = 3; p.state.yaw = 0; // центр острова
+    p.inv = { ...p.inv, boat: 1 };
+    expect(g.boatPlace('b2')).toBe(false);
+  });
+});
+
+describe('торговец', () => {
+  test('ходит между монументами', () => {
+    const g = new Game();
+    const t0 = g.snapshotTrader();
+    for (let i = 0; i < 100; i++) g.tickTrader(0.5, 1_000_000 + i * 500);
+    const t1 = g.snapshotTrader();
+    expect(Math.hypot(t1.x - t0.x, t1.z - t0.z)).toBeGreaterThan(5);
+  });
+  test('обмен: рядом и с ресурсами — работает, издалека — нет', () => {
+    const g = new Game();
+    const p = g.addPlayer('t1', 'Меняла', 0.5)!;
+    p.inv = { ...p.inv, hide: 10 };
+    const tr = g.snapshotTrader();
+    p.state.x = tr.x + 1; p.state.z = tr.z + 1;
+    expect(g.trade('t1', 0)).toBe(true); // 5 шкур → 10 пороха
+    expect(invGet(p.inv, 'gunpowder')).toBeGreaterThanOrEqual(10);
+    expect(invGet(p.inv, 'hide')).toBe(5);
+    p.state.x = tr.x + 50;
+    expect(g.trade('t1', 0)).toBe(false);
+  });
+});

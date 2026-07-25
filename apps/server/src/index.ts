@@ -335,6 +335,20 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'chestTake') {
       const res = game.chestTake(id, msg.id, msg.item);
       if (res) { send(ws, { t: 'inv', inv: res.inv }); send(ws, { t: 'chestInv', id: res.chestId, inv: res.chest }); pst(res.inv); if (db) db.saveChestStorage(res.chestId, res.chest); }
+    } else if (msg.t === 'boatPlace') {
+      if (game.boatPlace(id)) {
+        const p = game.players.get(id);
+        if (p) { send(ws, { t: 'inv', inv: p.inv }); pst(p.inv); }
+      }
+    } else if (msg.t === 'boatEnter') {
+      game.boatEnter(id, msg.id);
+    } else if (msg.t === 'boatExit') {
+      game.boatExit(id);
+    } else if (msg.t === 'trade') {
+      if (game.trade(id, msg.idx)) {
+        const p = game.players.get(id);
+        if (p) { send(ws, { t: 'inv', inv: p.inv }); pst(p.inv); }
+      }
     } else if (msg.t === 'use') {
       const res = game.use(id, msg.id);
       if (res) { bc({ t: 'doorState', id: res.id, open: res.open }); const st = game.build.all.get(res.id); if (db && st) db.updateStructure(res.id, st.hp, !!st.open); }
@@ -363,8 +377,12 @@ wss.on('connection', (ws) => {
       bc({ t: 'chat', from: game.players.get(id)?.name ?? '???', text });
     } else if (msg.t === 'dev') {
       if (process.env.ADMIN_KEY && msg.key === process.env.ADMIN_KEY) {
-        const res = game.devGiveAll(id);
-        if (res) { send(ws, { t: 'inv', inv: res.inv }); send(ws, { t: 'gear', items: res.gear }); pst(res.inv); }
+        if (msg.tp === 'water') {
+          game.devTeleportToWater(id);
+        } else {
+          const res = game.devGiveAll(id);
+          if (res) { send(ws, { t: 'inv', inv: res.inv }); send(ws, { t: 'gear', items: res.gear }); pst(res.inv); }
+        }
       }
     } else if (msg.t === 'ping') {
       send(ws, { t: 'pong', ts: msg.ts, time: Date.now() });
@@ -417,6 +435,8 @@ function tickRoom(room: Room, dt: number, nowMs: number): void {
   game.tickAnimalRespawns(nowMs);
 
   for (const bag of game.tickCrates(nowMs)) bc({ t: 'bag', bag });
+
+  game.tickTrader(dt, nowMs);
 
   const drop = game.tickAirdrop(nowMs, room.game.playersOnline());
   if (drop.announce) bc({ t: 'airdrop', x: drop.announce.x, z: drop.announce.z, landAt: drop.announce.landAt, bagId: drop.announce.bagId });
@@ -473,7 +493,9 @@ function tickRoom(room: Room, dt: number, nowMs: number): void {
     room.snapAccum = 0;
     const players = game.snapshotPlayers();
     const animals = game.snapshotAnimals();
-    const shared = JSON.stringify({ t: 'snap', time: nowMs, players, animals });
+    const boats = game.snapshotBoats();
+    const trader = game.snapshotTrader();
+    const shared = JSON.stringify({ t: 'snap', time: nowMs, players, animals, boats, trader });
     const tail = shared.slice('{"t":"snap",'.length);
     for (const [sid, s] of sockets) {
       if (s.roomId !== roomId || s.ws.readyState !== WebSocket.OPEN) continue;

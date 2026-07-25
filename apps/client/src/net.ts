@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   type ClientMsg, type ServerMsg, type NetPlayer, type InputCmd, type Inventory,
   type Structure, type StructKind, type EdgeType, type LootBag, type Vitals, type NetAnimal, type Skills,
+  type NetBoat, type NetTrader,
 } from '@p7/shared';
 
 export interface NetEvents {
@@ -33,7 +34,7 @@ export interface NetEvents {
   onBagGone(id: number): void;
   onJoined(p: NetPlayer): void;
   onLeft(id: string): void;
-  onSnap(time: number, last: number, players: NetPlayer[], animals: NetAnimal[]): void;
+  onSnap(time: number, last: number, players: NetPlayer[], animals: NetAnimal[], boats: NetBoat[], trader: NetTrader | null): void;
   onBoom(x: number, y: number, z: number): void;
   onPlanted(id: number, at: number): void;
   onInv(inv: Inventory, gained?: { res: string; amount: number }): void;
@@ -98,7 +99,7 @@ export class Net {
         case 'bagGone': this.events.onBagGone(msg.id); break;
         case 'joined': this.events.onJoined(msg.p); break;
         case 'left': this.events.onLeft(msg.id); break;
-        case 'snap': this.events.onSnap(msg.time, msg.last, msg.players, msg.animals ?? []); break;
+        case 'snap': this.events.onSnap(msg.time, msg.last, msg.players, msg.animals ?? [], msg.boats ?? [], msg.trader ?? null); break;
         case 'boom': this.events.onBoom(msg.x, msg.y, msg.z); break;
         case 'planted': this.events.onPlanted(msg.id, msg.at); break;
         case 'inv': this.events.onInv(msg.inv, msg.gained); break;
@@ -168,6 +169,10 @@ export class Net {
   sendChestOpen(id: number): void { this.send({ t: 'chestOpen', id }); }
   sendChestPut(id: number, item: string): void { this.send({ t: 'chestPut', id, item }); }
   sendChestTake(id: number, item: string): void { this.send({ t: 'chestTake', id, item }); }
+  sendBoatPlace(): void { this.send({ t: 'boatPlace' }); }
+  sendBoatEnter(id: number): void { this.send({ t: 'boatEnter', id }); }
+  sendBoatExit(): void { this.send({ t: 'boatExit' }); }
+  sendTrade(idx: number): void { this.send({ t: 'trade', idx }); }
   sendThrow(): void { this.send({ t: 'throw' }); }
   sendGrenade(): void { this.send({ t: 'grenade' }); }
   sendFish(): void { this.send({ t: 'fish' }); }
@@ -175,7 +180,7 @@ export class Net {
   sendLearn(skill: string): void { this.send({ t: 'learn', skill }); }
   sendSkill(which: string): void { this.send({ t: 'skill', which }); }
   sendDrink(): void { this.send({ t: 'drink' }); }
-  sendDev(key: string): void { this.send({ t: 'dev', key }); }
+  sendDev(key: string, tp?: string): void { this.send({ t: 'dev', key, tp }); }
 
   /** Текущее серверное время (для интерполяции и дня/ночи). */
   serverNow(): number {

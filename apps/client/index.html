@@ -7,7 +7,13 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0b0f0d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0f0d'/%3E%3Ctext x='16' y='24' font-size='22' font-family='monospace' font-weight='700' fill='%23e0622d' text-anchor='middle'%3E7%3C/text%3E%3C/svg%3E">
-<title>ПОЛИГОН-MMO</title>
+<title>ПОЛИГОН-MMO — браузерная survival-MMORPG</title>
+<meta name="description" content="Руби лес, строй базу, выживай и воюй. Воксельная survival-MMORPG в браузере — бесплатно, без скачивания, на ПК и телефоне.">
+<meta property="og:title" content="ПОЛИГОН-MMO">
+<meta property="og:description" content="Браузерная survival-MMORPG: добыча, базы, рейды, PvP, авиасбросы. Играй по ссылке — ПК и телефон.">
+<meta property="og:image" content="/og.png">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/png" href="/favicon.png">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root { --rust: #e0622d; --paper: #e8e4d8; --fog: #9db3a4; }
@@ -385,6 +391,7 @@
     <button class="craft-item" data-recipe="bow" style="pointer-events:auto;">🏹 Лук — <span>200 🪵</span> · ⚙</button>
     <button class="craft-item" data-recipe="arrow" style="pointer-events:auto;">➶ Стрелы ×5 — <span>25 🪵 10 🪨</span> · ⚙</button>
     <button class="craft-item" data-recipe="gunpowder" style="pointer-events:auto;">🧪 Порох ×10 — <span>30 🪵 50 🪨</span> · ⚙</button>
+    <button class="craft-item" data-recipe="boat" style="pointer-events:auto;">🛶 Лодка — <span>200 🪵 4 🐾</span> · ⚙ — спуск: клик в рюкзаке у воды</button>
     <button class="craft-item" data-recipe="bomb" style="pointer-events:auto;">💣 Сатчель-бомба — <span>200 🪵 30 🧪</span> · ⚙</button>
     <button class="craft-item" data-recipe="revolver" style="pointer-events:auto;">🔫 Револьвер — <span>100 🪵 250 🪨</span> · ⚙</button>
     <button class="craft-item" data-recipe="bullet" style="pointer-events:auto;">•• Патроны ×5 — <span>40 🪨 5 🧪</span> · ⚙</button>
@@ -451,6 +458,14 @@
       <button class="lang-btn" data-lang="ru">RU</button>
       <button class="lang-btn" data-lang="en">EN</button>
     </div>
+  </div>
+</div>
+<div id="trade-panel" style="position:fixed;inset:0;z-index:22;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(11,15,13,.82);">
+  <div style="background:#141b17;border:1px solid #35443a;padding:18px;display:flex;flex-direction:column;gap:9px;width:min(340px,92vw);">
+    <div style="font-weight:700;color:#ffd77a;">🎒 Странствующий торговец</div>
+    <div style="color:var(--fog);font-size:12px;">Меняю припасы на снаряжение. Хожу между монументами.</div>
+    <div id="trade-list" style="display:flex;flex-direction:column;gap:7px;"></div>
+    <button id="trade-close" style="background:#1c2620;border:1px solid #35443a;color:var(--paper);font:inherit;padding:8px;cursor:pointer;pointer-events:auto;">Закрыть [E]</button>
   </div>
 </div>
 <div id="auth" style="position:fixed;inset:0;z-index:25;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(11,15,13,.94);text-align:center;padding:20px;overflow-y:auto;">
@@ -556,6 +571,7 @@
 <div id="goals" style="position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top, 0px) + 58px);max-width:min(320px,84vw);display:none;background:rgba(11,15,13,.72);border-left:3px solid var(--rust);padding:8px 12px;font-size:12px;line-height:1.6;z-index:11;text-align:left;">
   <div style="color:var(--rust);letter-spacing:.08em;margin-bottom:2px;">🎯 ПЕРВЫЕ ШАГИ</div>
   <div id="goal1"></div><div id="goal2"></div><div id="goal3"></div>
+      <div id="goal4"></div>
 </div>
 <div id="night-timer" style="position:absolute;left:50%;top:calc(env(safe-area-inset-top, 0px) + 8px);transform:translateX(-50%);font-size:12px;color:var(--fog);background:rgba(11,15,13,.5);padding:3px 10px;z-index:11;"></div>
 <div id="wipe-timer" style="position:absolute;left:8px;top:calc(env(safe-area-inset-top, 0px) + 172px);font-size:11px;color:#c9a15f;background:rgba(11,15,13,.5);padding:3px 8px;z-index:11;"></div>

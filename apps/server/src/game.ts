@@ -12,6 +12,9 @@ import {
   EAT_BERRIES_GAIN, EAT_MEAT_GAIN, DRINK_GAIN, NORTH_Z, WATER_LEVEL, terrainH, groundAt,
   ISLAND_RADIUS, DEER_HP, WOLF_HP, DEER_MEAT, WOLF_MEAT, DEER_HIDE, WOLF_HIDE,
   RABBIT_HP, RABBIT_MEAT, RABBIT_HIDE, RACCOON_HP, RACCOON_MEAT, RACCOON_HIDE,
+  BOAT_SPEED, BOAT_TURN, BOAT_HP, BOAT_ENTER_RANGE,
+  TRADES, TRADE_RANGE, TRADER_SPEED, TRADER_PAUSE_MS,
+  type NetBoat, type NetTrader,
   BEAR_HP, BEAR_DMG, BEAR_AGGRO, BEAR_MEAT, BEAR_HIDE,
   BOAR_HP, BOAR_DMG, BOAR_AGGRO, BOAR_MEAT, BOAR_HIDE, BOAR_BITE_RANGE, BOAR_BITE_COOLDOWN_MS,
   FOX_HP, FOX_MEAT, FOX_HIDE, FOX_FLEE_DIST,
@@ -145,6 +148,9 @@ export class Game {
   private animalsSpawned = false;
   private animalRespawns: Array<{ kind: AnimalKind; at: number }> = [];
   playersOnline(): number { return this.players.size; }
+  private boats = new Map<number, { id: number; x: number; z: number; yaw: number; driver: string | null; pass: string | null; hp: number }>();
+  private boatSeq = 0;
+  private trader = { x: 0, z: -60, yaw: 0, targetIdx: 1, pauseUntil: 0 };
   private nextAirdropAt = 0;
   private pendingAirdrop: { x: number; z: number; landAt: number; bagId: number } | null = null;
   private bombs: Array<{ structId: number; at: number; x: number; y: number; z: number }> = [];
@@ -411,6 +417,8 @@ export class Game {
       p.dtBudget = Math.min(p.dtBudget + realDt * 1.15, DT_BUDGET_CAP);
       let movedThisTick = false;
       const allowMul = p.sprintUntil > now ? p.sprintMul : 1; // ускорение активно по серверному таймеру
+      const boat = this.boatOf(p.id);
+      const steering = boat && boat.driver === p.id;
       while (p.queue.length > 0) {
         const cmd = p.queue[0];
         const cost = Math.min(Math.max(cmd.dt, 0.001), MAX_CMD_DT);
@@ -419,12 +427,26 @@ export class Game {
         p.queue.shift();
         // антихак: клиент не может ускориться сильнее, чем даёт активный навык
         if (typeof cmd.boost === 'number' && cmd.boost > 1) cmd.boost = Math.min(cmd.boost, allowMul);
-        p.state = simStep(p.state, cmd, colliders);
+        if (boat) {
+          // на лодке пешая симуляция выключена; рулевой правит лодкой
+          if (steering) {
+            const cdt = cost;
+            boat.yaw += (-cmd.mx) * BOAT_TURN * cdt * (Math.abs(cmd.my) > 0.05 ? 1 : 0.55);
+            const sp = cmd.my * BOAT_SPEED * (cmd.my > 0 ? 1 : 0.45);
+            const nx = boat.x - Math.sin(boat.yaw) * sp * cdt;
+            const nz = boat.z - Math.cos(boat.yaw) * sp * cdt;
+            if (terrainH(nx, nz) < WATER_LEVEL - 0.1) { boat.x = nx; boat.z = nz; }
+            if (Math.abs(cmd.my) > 0.05) movedThisTick = true;
+          }
+        } else {
+          p.state = simStep(p.state, cmd, colliders);
+          if (Math.abs(cmd.mx) > 0.01 || Math.abs(cmd.my) > 0.01) movedThisTick = true;
+        }
         p.lastSeq = Math.max(p.lastSeq, cmd.seq);
-        if (Math.abs(cmd.mx) > 0.01 || Math.abs(cmd.my) > 0.01) movedThisTick = true;
       }
       p.moving = movedThisTick;
     }
+    this.tickBoats(realDt);
   }
 
   /** Удар по ноде. Сервер проверяет всё: ноду, дистанцию, кулдаун. */
@@ -759,6 +781,27 @@ export class Game {
   }
 
   /** DEV: выдать всё оружие/патроны/ресурсы/шмот и надеть экипировку (для визуальной проверки). */
+  /** Чит: телепорт на кромку воды (e2e-заплывы). */
+  devTeleportToWater(playerId: string): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    // ищем ближайшую воду по лучам от игрока
+    for (let r = 4; r <= 500; r += 4) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+        const x = p.state.x + Math.cos(a) * r;
+        const z = p.state.z + Math.sin(a) * r;
+        if (terrainH(x, z) < WATER_LEVEL - 0.2) {
+          // встаём на берег чуть до воды
+          p.state.x = p.state.x + Math.cos(a) * (r - 3);
+          p.state.z = p.state.z + Math.sin(a) * (r - 3);
+          p.state.y = groundAt(p.state.x, p.state.z, this.build.colliders());
+          p.state.yaw = Math.atan2(-(x - p.state.x), -(z - p.state.z));
+          return;
+        }
+      }
+    }
+  }
+
   devGiveAll(playerId: string): { inv: Inventory; gear: string[] } | null {
     const p = this.players.get(playerId);
     if (!p) return null;
@@ -767,7 +810,7 @@ export class Game {
       scrap: 500, gears: 100, spring: 100, wire: 100, electronics: 100, cloth: 500,
       spear: 5, bow: 1, arrow: 100, bomb: 10, revolver: 1, bullet: 300,
       sniper: 1, sniperammo: 100, grenade: 20, rifle: 1,
-      hat: 1, jacket: 1, pants: 1, boots: 1,
+      hat: 1, jacket: 1, pants: 1, boots: 1, sword: 1, boat: 2,
     };
     p.gear = { head: 'hat', body: 'jacket', legs: 'pants', feet: 'boots' };
     return { inv: p.inv, gear: Object.values(p.gear) as string[] };
@@ -1247,6 +1290,138 @@ export class Game {
     const due = this.animalRespawns.filter((r) => r.at <= now);
     this.animalRespawns = this.animalRespawns.filter((r) => r.at > now);
     for (const r of due) this.spawnAnimal(r.kind);
+  }
+
+  /** Спуск лодки: тратит предмет, ставит лодку на воду в ~3 м перед игроком. */
+  boatPlace(playerId: string): boolean {
+    const p = this.players.get(playerId);
+    if (!p || invGet(p.inv, 'boat') <= 0 || this.boatOf(playerId)) return false;
+    const bx = p.state.x - Math.sin(p.state.yaw) * 3;
+    const bz = p.state.z - Math.cos(p.state.yaw) * 3;
+    if (terrainH(bx, bz) > WATER_LEVEL - 0.12) return false; // нужна вода
+    p.inv = invAdd(p.inv, 'boat', -1);
+    const id = ++this.boatSeq;
+    this.boats.set(id, { id, x: bx, z: bz, yaw: p.state.yaw, driver: null, pass: null, hp: BOAT_HP });
+    return true;
+  }
+
+  private boatOf(playerId: string): { id: number; x: number; z: number; yaw: number; driver: string | null; pass: string | null; hp: number } | null {
+    for (const b of this.boats.values()) if (b.driver === playerId || b.pass === playerId) return b;
+    return null;
+  }
+
+  boatEnter(playerId: string, id: number): boolean {
+    const p = this.players.get(playerId);
+    const b = this.boats.get(id);
+    if (!p || !b || this.boatOf(playerId)) return false;
+    if (Math.hypot(p.state.x - b.x, p.state.z - b.z) > BOAT_ENTER_RANGE) return false;
+    if (!b.driver) b.driver = playerId;
+    else if (!b.pass) b.pass = playerId;
+    else return false;
+    return true;
+  }
+
+  boatExit(playerId: string): boolean {
+    const b = this.boatOf(playerId);
+    if (!b) return false;
+    if (b.driver === playerId) b.driver = null;
+    else b.pass = null;
+    const p = this.players.get(playerId)!;
+    // высадка: ищем сушу рядом, иначе остаёмся у борта
+    for (let r = 1.2; r <= 6; r += 0.8) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
+        const x = b.x + Math.cos(a) * r;
+        const z = b.z + Math.sin(a) * r;
+        if (terrainH(x, z) > WATER_LEVEL + 0.05) {
+          p.state.x = x; p.state.z = z; p.state.y = groundAt(x, z, this.build.colliders());
+          return true;
+        }
+      }
+    }
+    p.state.x = b.x + 1.2; p.state.z = b.z;
+    return true;
+  }
+
+  /** Лодочная физика: рулевой газует my, рулит mx; лодка не выезжает на сушу. */
+  tickBoats(dt: number): void {
+    for (const b of this.boats.values()) {
+      if (b.driver && !this.players.get(b.driver)) b.driver = null;
+      if (b.pass && !this.players.get(b.pass)) b.pass = null;
+      // пассажиры и рулевой сидят на лодке (руление — в tick() из очереди команд)
+      const put = (pid: string | null, back: number): void => {
+        if (!pid) return;
+        const pl = this.players.get(pid);
+        if (!pl) return;
+        pl.state.x = b.x + Math.sin(b.yaw) * back;
+        pl.state.z = b.z + Math.cos(b.yaw) * back;
+        pl.state.y = WATER_LEVEL + 0.3;
+        pl.state.vy = 0;
+        pl.state.yaw = pid === b.driver ? b.yaw : pl.state.yaw;
+      };
+      put(b.driver, 0.25);
+      put(b.pass, -0.85);
+    }
+  }
+
+  /** На лодке ли игрок (для пропуска пешей симуляции). */
+  isOnBoat(playerId: string): boolean { return this.boatOf(playerId) !== null; }
+
+  /** Урон лодке (melee); при разрушении — обломки-мешок. Возвращает событие. */
+  damageBoat(id: number, dmg: number, now: number): { gone: boolean; bag: LootBag | null } | null {
+    const b = this.boats.get(id);
+    if (!b) return null;
+    b.hp -= dmg;
+    if (b.hp > 0) return { gone: false, bag: null };
+    this.boats.delete(id);
+    const bag: LootBag = { id: ++this.bagSeq, x: b.x, y: WATER_LEVEL + 0.1, z: b.z, inv: { wood: 60 } };
+    this.bags.set(bag.id, { ...bag, expiresAt: now + BAG_TTL_MS });
+    return { gone: true, bag };
+  }
+
+  boatsNear(x: number, z: number, r: number): number[] {
+    const out: number[] = [];
+    for (const b of this.boats.values()) if (Math.hypot(b.x - x, b.z - z) <= r) out.push(b.id);
+    return out;
+  }
+
+  snapshotBoats(): NetBoat[] {
+    return Array.from(this.boats.values()).map((b) => ({
+      id: b.id, x: Math.round(b.x * 100) / 100, z: Math.round(b.z * 100) / 100,
+      yaw: Math.round(b.yaw * 100) / 100, driver: b.driver, pass: b.pass, hp: b.hp,
+    }));
+  }
+
+  /** Торговец: обходит монументы по кругу с паузами. */
+  tickTrader(dt: number, now: number): void {
+    const t = this.trader;
+    if (now < t.pauseUntil) return;
+    const target = MONUMENTS[t.targetIdx];
+    const dx = target.x - t.x, dz = target.z - t.z;
+    const d = Math.hypot(dx, dz);
+    if (d < target.r + 3) {
+      t.pauseUntil = now + TRADER_PAUSE_MS;
+      t.targetIdx = (t.targetIdx + 1) % MONUMENTS.length;
+      return;
+    }
+    t.x += (dx / d) * TRADER_SPEED * dt;
+    t.z += (dz / d) * TRADER_SPEED * dt;
+    t.yaw = Math.atan2(-dx / d, -dz / d);
+  }
+
+  snapshotTrader(): NetTrader {
+    return { x: Math.round(this.trader.x * 100) / 100, z: Math.round(this.trader.z * 100) / 100, yaw: Math.round(this.trader.yaw * 100) / 100 };
+  }
+
+  /** Обмен у торговца: проверка дистанции и ресурсов. */
+  trade(playerId: string, idx: number): boolean {
+    const p = this.players.get(playerId);
+    const offer = TRADES[idx];
+    if (!p || !offer) return false;
+    if (Math.hypot(p.state.x - this.trader.x, p.state.z - this.trader.z) > TRADE_RANGE) return false;
+    if (!hasCost(p.inv, offer.give)) return false;
+    p.inv = applyCost(p.inv, offer.give);
+    for (const [k, v] of Object.entries(offer.get)) p.inv = invAdd(p.inv, k as never, v ?? 0);
+    return true;
   }
 
   snapshotAnimals(): NetAnimal[] {

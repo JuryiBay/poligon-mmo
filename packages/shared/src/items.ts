@@ -4,7 +4,7 @@ export type ItemId =
   | 'scrap' | 'gears' | 'spring' | 'wire' | 'electronics' | 'cloth'   // скрап старого мира
   | 'spear' | 'bow' | 'arrow' | 'bomb' | 'revolver' | 'bullet'
   | 'sniper' | 'sniperammo' | 'grenade' | 'rifle'
-  | 'hat' | 'jacket' | 'pants' | 'boots' | 'sword';
+  | 'hat' | 'jacket' | 'pants' | 'boots' | 'sword' | 'boat';
 
 /** Инвентарь: количество по предметам. Отсутствие ключа = 0. */
 export type Inventory = Partial<Record<ItemId, number>>;
@@ -59,6 +59,7 @@ export const RECIPES: Record<string, Recipe> = {
   // ── одежда: ткань (ветошь) + шкуры + немного металлолома ──
   hat: { cost: { hide: 1, cloth: 2 }, out: 'hat', n: 1, label: 'Ушанка' },
   boots: { cost: { hide: 1, cloth: 2 }, out: 'boots', n: 1, label: 'Сапоги' },
+  boat: { cost: { wood: 200, hide: 4 }, out: 'boat', n: 1, label: 'Лодка', bench: true },
   pants: { cost: { hide: 2, cloth: 4, scrap: 5 }, out: 'pants', n: 1, label: 'Штаны', bench: true },
   jacket: { cost: { hide: 3, cloth: 6, scrap: 8 }, out: 'jacket', n: 1, label: 'Ватник', bench: true },
 };
@@ -157,6 +158,24 @@ export const DEER_MEAT = 5;
 export const WOLF_MEAT = 3;
 export const DEER_HIDE = 2;
 export const WOLF_HIDE = 3;
+// ── лодка ──
+export const BOAT_SPEED = 6.5;      // м/с по воде
+export const BOAT_TURN = 1.7;       // рад/с руль
+export const BOAT_HP = 200;
+export const BOAT_ENTER_RANGE = 3.5;
+
+// ── странствующий торговец: фикс-обмены ──
+export interface TradeOffer { give: Partial<Record<ItemId, number>>; get: Partial<Record<ItemId, number>>; label: string }
+export const TRADES: TradeOffer[] = [
+  { give: { hide: 5 }, get: { gunpowder: 10 }, label: '5 шкур → 10 пороха' },
+  { give: { meat: 10 }, get: { bullet: 8 }, label: '10 мяса → 8 патронов' },
+  { give: { berries: 20 }, get: { cloth: 3 }, label: '20 ягод → 3 ткани' },
+  { give: { hide: 12 }, get: { sword: 1 }, label: '12 шкур → шашка' },
+];
+export const TRADE_RANGE = 4.5;
+export const TRADER_SPEED = 1.25;
+export const TRADER_PAUSE_MS = 60_000;
+
 export const RABBIT_HP = 15;
 export const RABBIT_MEAT = 1;
 export const RABBIT_HIDE = 1;

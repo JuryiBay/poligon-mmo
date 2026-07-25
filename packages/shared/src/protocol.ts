@@ -74,19 +74,39 @@ export type ClientMsg =
   | { t: 'use'; id: number }
   | { t: 'chestPut'; id: number; item: string }
   | { t: 'chestTake'; id: number; item: string }
+  | { t: 'boatPlace' }
+  | { t: 'boatEnter'; id: number }
+  | { t: 'boatExit' }
+  | { t: 'trade'; idx: number }
   | { t: 'chestOpen'; id: number }
   | { t: 'smash'; id: number }
   | { t: 'bomb'; id: number }
   | { t: 'build'; kind: StructKind; gx: number; gz: number; et: EdgeType | null }
   | { t: 'chat'; text: string }
-  | { t: 'dev'; key: string }
+  | { t: 'dev'; key: string; tp?: string }
   | { t: 'ping'; ts: number };
+
+export interface NetBoat {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+  driver: string | null;
+  pass: string | null;
+  hp: number;
+}
+
+export interface NetTrader {
+  x: number;
+  z: number;
+  yaw: number;
+}
 
 export type ServerMsg =
   | { t: 'welcome'; id: string; time: number; players: NetPlayer[]; depleted: number[]; inv: Inventory; structures: Structure[]; bags: LootBag[]; hp: number; maxHp: number; vitals: Vitals; xp: number; skills: Skills; wipeAt: number }
   | { t: 'joined'; p: NetPlayer }
   | { t: 'left'; id: string }
-  | { t: 'snap'; time: number; last: number; players: NetPlayer[]; animals: NetAnimal[] }
+  | { t: 'snap'; time: number; last: number; players: NetPlayer[]; animals: NetAnimal[]; boats: NetBoat[]; trader: NetTrader | null }
   | { t: 'inv'; inv: Inventory; gained?: { res: string; amount: number } }
   | { t: 'nodeDep'; id: number }
   | { t: 'nodeUp'; id: number }
@@ -114,6 +134,7 @@ export type ServerMsg =
   | { t: 'bag'; bag: LootBag }
   | { t: 'bagGone'; id: number }
   | { t: 'airdrop'; x: number; z: number; landAt: number; bagId: number }
+  | { t: 'boatGone'; id: number }
   | { t: 'chat'; from: string; text: string }
   | { t: 'pong'; ts: number; time: number }
   | { t: 'error'; message: string };
